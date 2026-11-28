@@ -28,7 +28,7 @@ public sealed class QuietHome : NUIApplication
     static readonly int ProcessId = Environment.ProcessId;
     Tizen.NUI.Timer stateTimer; string pendingStateActivity;
     Tizen.NUI.Timer qaTimer; BetterTizen.Diagnostics.OwnWindowCapture qaCapture; bool qaCaptureFinished; int qaPage; long qaWaitStarted;
-    TextLabel dateLabel, weatherLabel;
+    TextLabel dateLabel, greetingLabel;
     Tizen.NUI.Timer holdTimer; bool holdPending, holdHandled, suppressEnterRelease;
     bool optionsOpen, movingFavorite; int optionIndex; string optionAction = "", optionName = "";
     readonly List<View> optionViews = new List<View>();
@@ -56,7 +56,6 @@ public sealed class QuietHome : NUIApplication
     string libraryError = "";
     TextLabel clock, notice, detail;
     TextLabel[] tabs;
-    TextLabel toolbarHint;
     Animation focusAnimation;
     bool fontLoaded;
     Tizen.NUI.Timer clockTimer;
@@ -70,10 +69,17 @@ public sealed class QuietHome : NUIApplication
     double brightnessMin, brightnessMax = 50, brightnessStep = 1;
     string lastKey = "";
     long lastKeyAt;
-    readonly Color ink = new Color(0.114f, 0.114f, 0.122f, 1);
-    readonly Color muted = new Color(0.431f, 0.431f, 0.451f, 1);
+    // Cinema theme: light text over a dimmed, full-screen Snoopy background.
+    readonly Color ink = new Color(0.97f, 0.97f, 0.99f, 1);
+    readonly Color muted = new Color(0.70f, 0.73f, 0.81f, 1);
     readonly Color white = new Color(1, 1, 1, 1);
-    readonly Color accent = new Color(0.24f, 0.29f, 0.72f, 1);
+    readonly Color accent = new Color(0.62f, 0.74f, 1f, 1);
+    readonly Color onLight = new Color(0.07f, 0.08f, 0.12f, 1);
+    readonly Color night = new Color(0.024f, 0.035f, 0.075f, 1);
+    readonly Color surface = new Color(0.10f, 0.12f, 0.19f, 1);
+    const int Margin = 96, TileWidth = 224, TileHeight = 126, TileTop = 760, MaxHomeTiles = 7;
+    static readonly string[] NorwegianDays = { "Søndag", "Mandag", "Tirsdag", "Onsdag", "Torsdag", "Fredag", "Lørdag" };
+    static readonly string[] NorwegianMonths = { "januar", "februar", "mars", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "desember" };
     [DllImport("libsource-api.so")] static extern int connect_source(int sourceType);
     [DllImport("libvconf.so.0")] static extern int vconf_get_int(string key, out int value);
     [DllImport("libcapi-appfw-app-control.so.0")] static extern int app_control_create(out IntPtr app);
@@ -112,8 +118,8 @@ public sealed class QuietHome : NUIApplication
             library = data.Apps;
         }
         catch (Exception ex) { libraryError = ex.Message; throw; }
-        ambient = new NativeAmbient(Root + "ambient/", activity => { ambientStatus = activity; WriteState(activity); });
-        Window.Default.BackgroundColor = new Color(0.96f, 0.96f, 0.97f, 1);
+        ambient = new NativeAmbient(Root + "ambient/", activity => { ambientStatus = activity; WriteState(activity); }, 1920, 1080, 0);
+        Window.Default.BackgroundColor = night;
         Window.Default.Title = "Quiet Home";
         Window.Default.KeyEvent += OnKey;
         PreloadArtwork();
@@ -238,17 +244,23 @@ public sealed class QuietHome : NUIApplication
     }
     int SourceIndex()
     {
-        return 0;
+        // Home tiles are the first slots on page 0, in HomeTiles() order.
+        return Math.Max(0, HomeTiles().FindIndex(tile => tile.Action == "hdmi:" + lastSource));
     }
     void UpdateHeader()
     {
+        var now = DateTime.Now;
         if (clock != null)
-            clock.Text = DateTime.Now.ToString("HH:mm");
+            clock.Text = now.ToString("HH:mm", CultureInfo.InvariantCulture);
+        if (greetingLabel != null)
+            greetingLabel.Text = Greeting(now.Hour).ToUpperInvariant();
         if (dateLabel != null)
-            dateLabel.Text = DateTime.Now.ToString("dddd, MMMM d", CultureInfo.GetCultureInfo("en-US"));
-        if (weatherLabel != null)
-            weatherLabel.Text = string.IsNullOrWhiteSpace(data.WeatherText) ? "" : data.WeatherText + " · " + data.WeatherCity;
+        {
+            string date = NorwegianDays[(int)now.DayOfWeek] + " " + now.Day + ". " + NorwegianMonths[now.Month - 1];
+            dateLabel.Text = string.IsNullOrWhiteSpace(data.WeatherText) ? date : date + "   ·   " + data.WeatherText.ToLowerInvariant() + " i " + data.WeatherCity;
+        }
     }
+    static string Greeting(int hour) => hour >= 5 && hour < 10 ? "God morgen" : hour >= 10 && hour < 17 ? "God dag" : hour >= 17 && hour < 23 ? "God kveld" : "God natt";
     void RefreshData()
     {
         try
@@ -305,78 +317,48 @@ public sealed class QuietHome : NUIApplication
         }
         scene.Clear();
         slots.Clear();
-        Add(new ImageView { ResourceUrl = Root + "free-background.svg", Size2D = new Size2D(1920, 1080) });
-        Text(page == 0 ? "Home" : page == 1 ? "Your Apps" : "Quick Settings", 76, 55, 1350, 100, 76, ink, "Display");
-        tabs = new TextLabel[3];
-        string[] nav = { "Inputs", "Apps", "Settings" };
-        int[] tx = { 54, 221, 366 };
-        int[] tw = { 153, 131, 182 };
-        for (int i = 0; i < 3; i++)
-        {
-            tabs[i] = Text(nav[i], tx[i], 158, tw[i], 68, 30, muted);
-            tabs[i].HorizontalAlignment = HorizontalAlignment.Center;
-        }
-        clock = Text(DateTime.Now.ToString("HH:mm"), 1250, 65, 290, 45, 32, ink);
-        clock.HorizontalAlignment = HorizontalAlignment.End;
-        dateLabel = Text("", 1120, 111, 420, 32, 20, muted);
-        dateLabel.HorizontalAlignment = HorizontalAlignment.End;
-        weatherLabel = Text("", 1040, 150, 500, 32, 20, muted);
-        weatherLabel.HorizontalAlignment = HorizontalAlignment.End;
-        UpdateHeader();
+        greetingLabel = null;
+        dateLabel = null;
+        Add(new View { Size2D = new Size2D(1920, 1080), BackgroundColor = night });
         if (page == 0)
         {
-            var features = HomeCards();
-            for (int i = 0; i < features.Count; i++)
-            {
-                var entry = features[i];
-                int x = i == 0 ? 80 : i == 1 ? 1160 : 1520, w = i == 0 ? 1040 : 320;
-                var feature = Feature(entry.Name, entry.Action, entry.Description, entry.Asset, x, 262, w, 442, i == 0 ? "hero" : "portrait", i == 0, entry.App);
-                if (i == 0)
-                {
-                    ambient.Attach(feature.Card);
-                    feature.Card.Add(new View { Size2D = new Size2D(1040, 442), BackgroundColor = new Color(.035f, .06f, .13f, .24f), CornerRadius = new Vector4(18, 18, 18, 18) });
-                    if (entry.Source && entry.App != null && entry.App.Asset == "brands/appletv.svg")
-                        AddBrandImage(feature.Card, "brands/appletv.svg", 44, 18, 160, 160);
-                    else
-                        feature.Card.Add(Label(entry.Name.ToUpperInvariant(), 44, 52, 750, 40, 24, new Color(.9f, .93f, 1, 1), "Semibold"));
-                    feature.Card.Add(Label(entry.Source ? "Welcome home." : "Something good is on.", 40, 124, 850, 100, 64, white, "Display"));
-                    feature.Card.Add(Label(entry.Source ? "Switch to " + SourcePort(entry.Action) : "Open " + entry.Name, 46, 246, 870, 48, 30, new Color(.9f, .93f, 1, 1)));
-                }
-            }
+            // Full-screen Snoopy as a living wallpaper. The video needs no
+            // clipping at 1920x1080; scrims keep the text readable on top.
+            var wallpaper = Add(new View { Size2D = new Size2D(1920, 1080) });
+            ambient.Attach(wallpaper);
+            Add(new View { Size2D = new Size2D(1920, 1080), BackgroundColor = new Color(night.R, night.G, night.B, .22f) });
+            Gradient(0, 0, 1320, 1080, false, .82f, 0);
+            Gradient(0, 0, 1920, 230, true, .60f, 0);
+            Gradient(0, 540, 1920, 540, true, 0, .92f);
         }
+        else
+            Gradient(0, 0, 1920, 1080, true, 0, 0, new Color(.09f, .11f, .21f, 1), night);
+        BuildChrome();
+        if (page == 0)
+            BuildHome();
         else if (page == 1)
         {
+            Text("Apper", Margin, 168, 1100, 96, 72, ink, "Display");
             BuildLibrary();
         }
         else
         {
+            Text("Hurtiginnstillinger", Margin, 168, 1400, 96, 72, ink, "Display");
             RefreshSettings();
-            SettingsTile("Volume", "volume", "Select · Left / Right to adjust", "volume", 0, 0);
-            SettingsTile("Brightness", "brightness", "Select · Left / Right to adjust", "brightness", 1, 0);
-            SettingsTile("Game Mode", "game-mode", "Select to switch on or off", "game", 2, 0);
-            SettingsTile("Sleep Timer", "sleeptimer", "Select to change the timer", "sleep", 3, 0);
-            SettingsTile("Sound", "mute", "Select to mute or unmute", "mute", 0, 1);
-            SettingsTile("Controllers", "controllers", "DualSense · hold PS + Create", "controller", 1, 1);
-            SettingsTile("Network", "network", "Wi-Fi and connection setup", "network", 2, 1);
-            SettingsTile("Advanced", "app:org.tizen.menu", "Open Samsung's full settings", "settings", 3, 1);
+            SettingsTile("Volum", "volume", "Velg · venstre/høyre justerer", "volume", 0, 0);
+            SettingsTile("Lysstyrke", "brightness", "Velg · venstre/høyre justerer", "brightness", 1, 0);
+            SettingsTile("Spillmodus", "game-mode", "Velg for å slå av eller på", "game", 2, 0);
+            SettingsTile("Innsovning", "sleeptimer", "Velg for å endre tiden", "sleep", 3, 0);
+            SettingsTile("Lyd", "mute", "Velg for å dempe lyden", "mute", 0, 1);
+            SettingsTile("Kontrollere", "controllers", "DualSense · hold PS + Create", "controller", 1, 1);
+            SettingsTile("Nettverk", "network", "Wi-Fi og tilkobling", "network", 2, 1);
+            SettingsTile("Avansert", "app:org.tizen.menu", "Alle Samsung-innstillinger", "settings", 3, 1);
         }
-        if (page == 0)
-        {
-            Add(new ImageView { ResourceUrl = Root + "glass-shelf.svg", Position2D = new Position2D(0, 784), Size2D = new Size2D(1920, 280) });
-            var favorites = FavoriteCards();
-            for (int i = 0; i < Math.Min(6, favorites.Count); i++)
-                Dock(favorites[i].Name, favorites[i].Action, favorites[i].Asset, i, favorites[i].App);
-            if (favorites.Count < 6)
-                Dock("Your Apps", "page:1", "apps", favorites.Count);
-        }
-        Toolbar("Apps", "page:1", "apps", 0);
-        Toolbar("Inputs", "page:0", "hdmi", 1);
-        Toolbar("Settings", "page:2", "settings", 2);
-        toolbarHint = Text("", 1530, 170, 310, 45, 24, ink);
-        toolbarHint.HorizontalAlignment = HorizontalAlignment.End;
-        detail = Text("", 80, 1030, 1320, 35, 20, muted);
-        notice = Text("", 80, 1008, 1760, 34, 22, accent);
-        var hint = Text(page == 1 ? (AppLibrary.PageCount(library.Count) <= 1 ? "Select to open · Back to Home" : libraryPage + 1 < AppLibrary.PageCount(library.Count) ? "Down for more apps · Back to Home" : "Up for previous apps · Back to Home") : "Back to input", 1310, 1030, 530, 35, 20, muted);
+        detail = Text("", Margin, 996, 1000, 40, 24, muted);
+        notice = Text("", Margin, 1034, 1728, 36, 24, accent);
+        string hintText = page == 1 ? (AppLibrary.PageCount(library.Count) <= 1 ? "Tilbake: hjem" : libraryPage + 1 < AppLibrary.PageCount(library.Count) ? "Ned for flere apper · Tilbake: hjem" : "Opp for forrige side · Tilbake: hjem")
+            : page == 0 ? "Hold OK for å endre favoritter · Tilbake: " + SourcePort("hdmi:" + lastSource) : "Tilbake: " + SourcePort("hdmi:" + lastSource);
+        var hint = Text(hintText, 1920 - Margin - 760, 996, 760, 40, 22, muted);
         hint.HorizontalAlignment = HorizontalAlignment.End;
         if (restoreAction != null)
         {
@@ -384,13 +366,108 @@ public sealed class QuietHome : NUIApplication
             if (found < 0)
                 found = slots.FindIndex(slot => slot.Action == restoreAction);
             if (found >= 0)
+            {
                 selected = found;
+                if (area != 0)
+                    area = page == 1 ? 1 : Math.Max(1, slots[found].Row + 1);
+            }
         }
+        if (area == 2 && Row(1).Count == 0)
+            area = 1;
         selected = Math.Max(0, Math.Min(selected, slots.Count - 1));
         UpdateFocus(false);
         buildMilliseconds = stopwatch.ElapsedMilliseconds;
         ambient?.SetActive(page == 0 && resumed);
         WriteState("page_ready");
+    }
+    // Wordmark, centred pill navigation and clock: the same on every page.
+    void BuildChrome()
+    {
+        Text("quiet", Margin, 62, 300, 56, 38, ink, "Semibold");
+        string[] nav = { "Hjem", "Apper", "Innstillinger" };
+        int[] widths = { 150, 162, 248 };
+        int pad = 8, pillWidth = pad * 2 + widths.Sum(), x = (1920 - pillWidth) / 2;
+        Panel(x, 52, pillWidth, 76, new Color(1, 1, 1, .14f), 38);
+        tabs = new TextLabel[3];
+        int cursor = x + pad;
+        for (int i = 0; i < 3; i++)
+        {
+            tabs[i] = Text(nav[i], cursor, 60, widths[i], 60, 28, ink);
+            tabs[i].HorizontalAlignment = HorizontalAlignment.Center;
+            tabs[i].CornerRadius = new Vector4(30, 30, 30, 30);
+            cursor += widths[i];
+        }
+        clock = Text("", 1920 - Margin - 300, 62, 300, 56, 40, ink, "Semibold");
+        clock.HorizontalAlignment = HorizontalAlignment.End;
+        UpdateHeader();
+    }
+    void BuildHome()
+    {
+        greetingLabel = Text("", Margin + 4, 286, 900, 40, 26, new Color(1, 1, 1, .86f), "Semibold");
+        greetingLabel.CharacterSpacing = 5;
+        Text("Velkommen hjem", Margin - 4, 326, 1500, 150, 128, ink, "Display");
+        dateLabel = Text("", Margin + 2, 482, 1500, 50, 34, new Color(.90f, .92f, .97f, 1));
+        UpdateHeader();
+        Text("Favoritter", Margin, 700, 600, 40, 27, ink, "Semibold");
+        var tiles = HomeTiles();
+        for (int i = 0; i < tiles.Count; i++)
+            HomeTile(tiles[i], i, tiles.Count);
+    }
+    // Favourites (inputs and apps) followed by an "Alle apper" tile, at most seven.
+    List<RuntimeCard> HomeTiles()
+    {
+        var tiles = FavoriteCards().Take(MaxHomeTiles - 1).ToList();
+        tiles.Add(new RuntimeCard { Name = "Alle apper", Action = "page:1", Description = library.Count(app => !app.Utility) + " apper på TV-en" });
+        return tiles;
+    }
+    void HomeTile(RuntimeCard tile, int n, int count)
+    {
+        int gap = (1920 - 2 * Margin - MaxHomeTiles * TileWidth) / (MaxHomeTiles - 1);
+        int x = Margin + n * (TileWidth + gap), w = TileWidth, h = TileHeight;
+        var card = Panel(x + w / 2, TileTop + h / 2, w, h, surface, 20);
+        card.PivotPoint = new Position(.5f, .5f, .5f);
+        card.PositionUsesPivotPoint = true;
+        card.BoxShadow = new Shadow(28, new Color(0, 0, 0, .55f), new Vector2(0, 12), new Vector2(0, 0));
+        var art = tile.App ?? (tile.Action.StartsWith("app:") ? library.Find(a => "app:" + a.Id == tile.Action) : null);
+        if (tile.Action == "page:1")
+        {
+            card.BackgroundColor = new Color(1, 1, 1, .16f);
+            for (int i = 0; i < 9; i++)
+                card.Add(new View { Position2D = new Position2D(w / 2 - 26 + (i % 3) * 20, h / 2 - 26 + (i / 3) * 20), Size2D = new Size2D(12, 12), BackgroundColor = white, CornerRadius = new Vector4(6, 6, 6, 6) });
+        }
+        else if (art != null)
+        {
+            card.BackgroundColor = HexColor(art.Background);
+            AddAppArtwork(card, art, w, h);
+        }
+        else
+        {
+            var name = Label(tile.Name, 14, 0, w - 28, h, 28, ink, "Semibold");
+            name.HorizontalAlignment = HorizontalAlignment.Center;
+            card.Add(name);
+        }
+        var label = Text(tile.Name, x - 24, TileTop + h + 20, w + 48, 40, 25, muted);
+        label.HorizontalAlignment = HorizontalAlignment.Center;
+        slots.Add(new Slot { Card = card, Label = label, Name = tile.Name, Action = tile.Action, Description = tile.Description, Row = 0, X = x, Y = TileTop, W = w, H = h });
+    }
+    // Linear gradient from `from` to `to` (or the night colour at two alphas).
+    View Gradient(int x, int y, int w, int h, bool vertical, float alphaFrom, float alphaTo, Color from = null, Color to = null)
+    {
+        from = from ?? new Color(night.R, night.G, night.B, alphaFrom);
+        to = to ?? new Color(night.R, night.G, night.B, alphaTo);
+        var map = new PropertyMap();
+        map.Add(Visual.Property.Type, new PropertyValue((int)Visual.Type.Gradient));
+        map.Add(GradientVisualProperty.StartPosition, new PropertyValue(vertical ? new Vector2(0, -.5f) : new Vector2(-.5f, 0)));
+        map.Add(GradientVisualProperty.EndPosition, new PropertyValue(vertical ? new Vector2(0, .5f) : new Vector2(.5f, 0)));
+        var offsets = new PropertyArray();
+        offsets.Add(new PropertyValue(0f));
+        offsets.Add(new PropertyValue(1f));
+        map.Add(GradientVisualProperty.StopOffset, new PropertyValue(offsets));
+        var colors = new PropertyArray();
+        colors.Add(new PropertyValue(new Vector4(from.R, from.G, from.B, from.A)));
+        colors.Add(new PropertyValue(new Vector4(to.R, to.G, to.B, to.A)));
+        map.Add(GradientVisualProperty.StopColor, new PropertyValue(colors));
+        return Add(new View { Position2D = new Position2D(x, y), Size2D = new Size2D(w, h), Background = map });
     }
     RuntimeCard ResolveCard(string action)
     {
@@ -411,13 +488,13 @@ public sealed class QuietHome : NUIApplication
                 brand = new LibraryApp { Id = action, Name = name, Asset = "brands/appletv.svg", Fit = "contain", Background = "#171717", Width = 24, Height = 24 };
             else if (lower.Contains("playstation") || lower.Contains("ps5"))
                 brand = new LibraryApp { Id = action, Name = name, Asset = "brands/playstation5.svg", Fit = "contain", Background = "#3346B5", Width = 24, Height = 6 };
-            return new RuntimeCard { Name = name, Action = action, Description = "HDMI " + source.Port + " · " + (source.Connected ? "Connected" : "Idle"), Asset = asset, Source = true, App = brand };
+            return new RuntimeCard { Name = name, Action = action, Description = "HDMI " + source.Port + " · " + (source.Connected ? "Tilkoblet" : "Hvilemodus"), Asset = asset, Source = true, App = brand };
         }
         if (action.StartsWith("app:"))
         {
             var app = library.FirstOrDefault(item => item.Id == action.Substring(4));
             if (app != null)
-                return new RuntimeCard { Name = app.Name, Action = action, Description = "Installed on your TV", Asset = app.Asset, App = app };
+                return new RuntimeCard { Name = app.Name, Action = action, Description = "Installert på TV-en", Asset = app.Asset, App = app };
         }
         return null;
     }
@@ -425,35 +502,11 @@ public sealed class QuietHome : NUIApplication
     {
         int id;
         var source = action.StartsWith("hdmi:") && int.TryParse(action.Substring(5), out id) ? data.Sources.FirstOrDefault(item => item.Id == id) : null;
-        return source == null ? "input" : "HDMI " + source.Port;
+        return source == null ? "inngang" : "HDMI " + source.Port;
     }
     List<RuntimeCard> FavoriteCards()
     {
         return data.FavoriteKeys.Select(ResolveCard).Where(item => item != null).ToList();
-    }
-    List<RuntimeCard> HomeCards()
-    {
-        var sources = data.Sources.Select(source => ResolveCard("hdmi:" + source.Id)).Where(item => item != null).ToList();
-        var favorites = FavoriteCards();
-        var recent = data.RecentKeys.Select(ResolveCard).Where(item => item != null).Take(2).ToList();
-        var primary = sources.FirstOrDefault(item => item.Action == "hdmi:" + lastSource) ?? sources.FirstOrDefault() ?? favorites.FirstOrDefault() ?? recent.FirstOrDefault();
-        if (primary == null)
-            return new List<RuntimeCard> { new RuntimeCard { Name = "Your Apps", Action = "page:1", Description = "Open installed apps", Asset = "free-dock-apps.svg" } };
-        var fallback = sources.Concat(favorites).Concat(library.Select(app => ResolveCard("app:" + app.Id))).Where(item => item != null);
-        foreach (var item in fallback)
-        {
-            if (recent.Count >= 2)
-                break;
-            if (item.Action != primary.Action && !recent.Any(existing => existing.Action == item.Action))
-                recent.Add(item);
-        }
-        var result = new List<RuntimeCard> { primary };
-        result.AddRange(recent);
-        if (result.Count < 3)
-            result.Add(new RuntimeCard { Name = "Your Apps", Action = "page:1", Description = "Open installed apps", Asset = "free-dock-apps.svg" });
-        if (result.Count < 3)
-            result.Add(new RuntimeCard { Name = "Settings", Action = "page:2", Description = "Your everyday controls", Asset = "quick-settings.svg" });
-        return result;
     }
     void CancelHold()
     {
@@ -463,7 +516,7 @@ public sealed class QuietHome : NUIApplication
     }
     void OpenOptions()
     {
-        if (page > 1 || area == 0 || area == 3 || editing != "" || selected < 0 || selected >= slots.Count)
+        if (page > 1 || area == 0 || editing != "" || selected < 0 || selected >= slots.Count)
         {
             holdHandled = false;
             return;
@@ -509,15 +562,15 @@ public sealed class QuietHome : NUIApplication
         if (favorite)
             optionCommands.Add("move");
         optionCommands.Add("cancel");
-        AddOptionView(new View { Size2D = new Size2D(1920, 1080), BackgroundColor = new Color(.07f, .09f, .16f, .58f) });
-        var panel = new View { Position2D = new Position2D(580, 265), Size2D = new Size2D(760, 545), BackgroundColor = new Color(.96f, .97f, .99f, 1), CornerRadius = new Vector4(30, 30, 30, 30) };
-        panel.Add(Label(optionName, 42, 30, 680, 65, 36, ink, "Display"));
-        panel.Add(Label("Your favorites stay on this TV.", 42, 98, 680, 40, 21, muted));
+        AddOptionView(new View { Size2D = new Size2D(1920, 1080), BackgroundColor = new Color(night.R, night.G, night.B, .72f) });
+        var panel = new View { Position2D = new Position2D(580, 265), Size2D = new Size2D(760, 545), BackgroundColor = surface, CornerRadius = new Vector4(32, 32, 32, 32), BoxShadow = new Shadow(60, new Color(0, 0, 0, .6f), new Vector2(0, 24), new Vector2(0, 0)) };
+        panel.Add(Label(optionName, 42, 30, 680, 65, 38, ink, "Display"));
+        panel.Add(Label("Favorittene lagres på denne TV-en.", 42, 98, 680, 40, 22, muted));
         for (int i = 0; i < optionCommands.Count; i++)
         {
-            string command = optionCommands[i], name = command == "pin" ? (favorite ? "Remove from favorites" : "Add to favorites") : command == "move" ? "Move favorite" : "Cancel";
-            var row = new View { Position2D = new Position2D(40, 165 + i * 100), Size2D = new Size2D(680, 78), BackgroundColor = i == optionIndex ? accent : new Color(.88f, .9f, .95f, 1), CornerRadius = new Vector4(15, 15, 15, 15) };
-            row.Add(Label(name, 25, 10, 630, 58, 26, i == optionIndex ? white : ink, "Semibold"));
+            string command = optionCommands[i], name = command == "pin" ? (favorite ? "Fjern fra favoritter" : "Legg til i favoritter") : command == "move" ? "Flytt favoritt" : "Avbryt";
+            var row = new View { Position2D = new Position2D(40, 165 + i * 100), Size2D = new Size2D(680, 78), BackgroundColor = i == optionIndex ? white : new Color(1, 1, 1, .08f), CornerRadius = new Vector4(39, 39, 39, 39) };
+            row.Add(Label(name, 30, 10, 620, 58, 26, i == optionIndex ? onLight : ink, "Semibold"));
             panel.Add(row);
         }
         AddOptionView(panel);
@@ -550,9 +603,8 @@ public sealed class QuietHome : NUIApplication
         if (command == "move")
         {
             movingFavorite = true;
-            area = 2;
             BuildPage(action);
-            notice.Text = "Left / Right to move · Select or Back to finish";
+            notice.Text = "Venstre/høyre flytter · OK eller Tilbake for å fullføre";
         }
     }
     void HandleMoveKey(string key)
@@ -560,9 +612,8 @@ public sealed class QuietHome : NUIApplication
         if (key == "Left" || key == "Right")
         {
             data.MoveFavorite(optionAction, key == "Left" ? -1 : 1);
-            area = 2;
             BuildPage(optionAction);
-            notice.Text = "Left / Right to move · Select or Back to finish";
+            notice.Text = "Venstre/høyre flytter · OK eller Tilbake for å fullføre";
         }
         else if (key == "Return" || key == "KP_Enter" || key == "XF86Back" || key == "Back" || key == "Escape")
         {
@@ -576,7 +627,7 @@ public sealed class QuietHome : NUIApplication
     {
         if (library.Count == 0)
         {
-            Text("Apps could not be loaded.", 80, 300, 1500, 70, 32, ink);
+            Text("Fant ingen apper.", Margin, 320, 1500, 70, 34, ink);
             return;
         }
         libraryPage = Math.Clamp(libraryPage, 0, AppLibrary.PageCount(library.Count) - 1);
@@ -584,21 +635,23 @@ public sealed class QuietHome : NUIApplication
         for (int i = 0; i < count; i++)
         {
             var app = library[start + i];
-            int x = 80 + (i % 5) * 358, y = 266 + (i / 5) * 245, w = 328, h = 184;
-            var shadow = Panel(x - 5, y + 7, w + 10, h + 8, new Color(.12f, .15f, .25f, .08f), 22);
+            int x = Margin + (i % 5) * 352, y = 290 + (i / 5) * 230, w = 320, h = 180;
+            View shadow = null;
             var card = Panel(x + w / 2, y + h / 2, w, h, HexColor(app.Background), 18);
+            card.BoxShadow = new Shadow(26, new Color(0, 0, 0, .5f), new Vector2(0, 10), new Vector2(0, 0));
             card.PivotPoint = new Position(.5f, .5f, .5f);
             card.PositionUsesPivotPoint = true;
             AddAppArtwork(card, app, w, h);
-            var ring = new View { Size2D = new Size2D(w, h), BackgroundColor = new Color(0, 0, 0, 0), CornerRadius = new Vector4(18, 18, 18, 18), BorderlineWidth = 4, BorderlineColor = accent, Opacity = 0 };
+            var ring = new View { Size2D = new Size2D(w, h), BackgroundColor = new Color(0, 0, 0, 0), CornerRadius = new Vector4(18, 18, 18, 18), BorderlineWidth = 4, BorderlineColor = white, Opacity = 0 };
             card.Add(ring);
-            var label = Text(app.Name, x, y + h + 14, w, 38, 27, ink, "Semibold");
+            var label = Text(app.Name, x, y + h + 14, w, 38, 26, muted);
             slots.Add(new Slot { Card = card, Shadow = shadow, FocusRing = ring, Label = label, Name = app.Name, Action = "app:" + app.Id, Description = app.Description, Row = i / 5, X = x, Y = y, W = w, H = h });
         }
-        Text(library.FindAll(a => !a.Utility).Count + " apps", 80, 218, 500, 30, 21, muted);
+        var total = Text(library.FindAll(a => !a.Utility).Count + " apper", 1920 - Margin - 500, 200, 500, 40, 26, muted);
+        total.HorizontalAlignment = HorizontalAlignment.End;
         if (AppLibrary.PageCount(library.Count) > 1)
         {
-            var pages = Text((libraryPage + 1) + " / " + AppLibrary.PageCount(library.Count), 1650, 218, 190, 30, 21, muted);
+            var pages = Text("Side " + (libraryPage + 1) + " av " + AppLibrary.PageCount(library.Count), 1920 - Margin - 500, 236, 500, 34, 22, muted);
             pages.HorizontalAlignment = HorizontalAlignment.End;
         }
     }
@@ -615,7 +668,7 @@ public sealed class QuietHome : NUIApplication
     {
         if (string.IsNullOrWhiteSpace(app.Asset))
         {
-            var name = Label(app.Name, 20, 0, w - 40, h, Math.Min(29, h / 4), ink, "Semibold");
+            var name = Label(app.Name, 20, 0, w - 40, h, Math.Min(29, h / 4), onLight, "Semibold");
             name.HorizontalAlignment = HorizontalAlignment.Center;
             card.Add(name);
             return;
@@ -664,8 +717,8 @@ public sealed class QuietHome : NUIApplication
         }
         if (app.Utility)
         {
-            card.Add(new View { Position2D = new Position2D(w / 2 - 28, h / 2 - 2), Size2D = new Size2D(56, 4), BackgroundColor = ink });
-            card.Add(new View { Position2D = new Position2D(w / 2 - 2, h / 2 - 28), Size2D = new Size2D(4, 56), BackgroundColor = ink });
+            card.Add(new View { Position2D = new Position2D(w / 2 - 28, h / 2 - 2), Size2D = new Size2D(56, 4), BackgroundColor = onLight });
+            card.Add(new View { Position2D = new Position2D(w / 2 - 2, h / 2 - 28), Size2D = new Size2D(4, 56), BackgroundColor = onLight });
         }
     }
     void PreloadArtwork()
@@ -796,7 +849,7 @@ public sealed class QuietHome : NUIApplication
     }
     void SettingsTile(string name, string action, string description, string icon, int column, int row)
     {
-        int x = 80 + column * 450, y = 262 + row * 332, w = 410, h = 286;
+        int x = Margin + column * 440, y = 300 + row * 330, w = 408, h = 286;
         var card = Panel(x + w / 2, y + h / 2, w, h, new Color(0, 0, 0, 0), 24);
         card.PivotPoint = new Position(.5f, .5f, .5f);
         card.PositionUsesPivotPoint = true;
@@ -806,55 +859,6 @@ public sealed class QuietHome : NUIApplication
         card.Add(value);
         card.Add(Label(description, 26, 226, 370, 34, 20, new Color(.95f, .96f, 1, 1)));
         slots.Add(new Slot { Card = card, Label = value, Name = name, Action = action, Description = description, Row = row, X = x, Y = y, W = w, H = h });
-    }
-    Slot Feature(string label, string action, string description, string asset, int x, int y, int w, int h, string shape, bool isAmbient = false, LibraryApp app = null)
-    {
-        var shadow = Add(new ImageView { ResourceUrl = Root + "shadow-" + shape + ".svg", Position2D = new Position2D(x - 24, y - 10), Size2D = new Size2D(w + 48, h + 64) });
-        var card = Panel(x + w / 2, y + h / 2, w, h, new Color(0, 0, 0, 0), 18);
-        card.PivotPoint = new Position(.5f, .5f, .5f);
-        card.PositionUsesPivotPoint = true;
-        if (!isAmbient)
-        {
-            if (app != null)
-            {
-                card.BackgroundColor = HexColor(app.Background);
-                AddAppArtwork(card, app, w, h);
-            }
-            else
-                card.Add(new ImageView { ResourceUrl = Root + asset, Size2D = new Size2D(w, h) });
-        }
-        var caption = Text(label, x, 716, w, 45, 31, ink, "Semibold");
-        Text(description, x, 760, w, 36, 24, muted);
-        var slot = new Slot { Card = card, Shadow = shadow, Label = caption, Name = label, Action = action, Description = description, Row = 0, X = x, Y = y, W = w, H = h };
-        slots.Add(slot);
-        return slot;
-    }
-    void Dock(string label, string action, string asset, int n, LibraryApp configuredApp = null)
-    {
-        int x = (int)Math.Round(80 + n * (253.333 + 48));
-        var shadow = Add(new ImageView { ResourceUrl = Root + "shadow-dock.svg", Position2D = new Position2D(x - 24, 842), Size2D = new Size2D(301, 190) });
-        var card = Panel(x + 126, 917, 253, 126, new Color(0, 0, 0, 0), 22);
-        card.PivotPoint = new Position(.5f, .5f, .5f);
-        card.PositionUsesPivotPoint = true;
-        var official = configuredApp ?? library.Find(a => a.Id == action.Substring(action.IndexOf(':') + 1));
-        if (official != null)
-        {
-            card.BackgroundColor = HexColor(official.Background);
-            AddAppArtwork(card, official, 253, 126);
-        }
-        else
-            card.Add(new ImageView { ResourceUrl = Root + (asset.StartsWith("feature-") ? asset : "free-dock-" + asset + ".svg"), Size2D = new Size2D(253, 126) });
-        slots.Add(new Slot { Card = card, Shadow = shadow, Name = label, Action = action, Description = label, Row = 1, X = x, Y = 854, W = 253, H = 126 });
-    }
-    void Toolbar(string label, string action, string icon, int n)
-    {
-        int x = 1596 + n * 88;
-        var card = Panel(x + 34, 103, 68, 68, new Color(0, 0, 0, 0), 34);
-        card.PivotPoint = new Position(.5f, .5f, .5f);
-        card.PositionUsesPivotPoint = true;
-        card.Add(new ImageView { ResourceUrl = Root + "glass-button.svg", Position2D = new Position2D(-16, -16), Size2D = new Size2D(100, 112) });
-        card.Add(new ImageView { ResourceUrl = Root + "symbol-" + icon + ".png", Color = ink, Position2D = new Position2D(19, 19), Size2D = new Size2D(30, 30) });
-        slots.Add(new Slot { Card = card, Name = label, Action = action, Description = label, Row = -1, X = x, Y = 69, W = 68, H = 68 });
     }
     List<int> Row(int row)
     {
@@ -873,25 +877,25 @@ public sealed class QuietHome : NUIApplication
             focusAnimation = null;
         }
         if (animate)
-            focusAnimation = new Animation(180);
+            focusAnimation = new Animation(200);
         for (int i = 0; i < 3; i++)
         {
-            tabs[i].TextColor = i == page ? ink : muted;
-            tabs[i].FontFamily = "Quiet Inter " + (i == page ? "Semibold" : "Medium");
-            tabs[i].BackgroundColor = area == 0 && i == page ? new Color(1, 1, 1, .7f) : new Color(0, 0, 0, 0);
-            tabs[i].CornerRadius = new Vector4(34, 34, 34, 34);
+            bool current = i == page;
+            // Current page: solid white pill while the menu has focus, soft glass otherwise.
+            tabs[i].BackgroundColor = current ? (area == 0 ? white : new Color(1, 1, 1, .20f)) : new Color(0, 0, 0, 0);
+            tabs[i].TextColor = current && area == 0 ? onLight : current ? ink : new Color(1, 1, 1, .72f);
+            tabs[i].FontFamily = "Quiet Inter " + (current ? "Semibold" : "Medium");
         }
         for (int i = 0; i < slots.Count; i++)
         {
             var s = slots[i];
             bool f = area != 0 && selected == i;
-            bool fixedMedia = page == 0 && s.Row == 0 && s.W == 1040;
-            float scale = f ? (page == 1 && s.Row >= 0 ? 1.055f : page == 2 && s.Row >= 0 ? 1.035f : s.Row == 0 ? 1.05f : s.Row == 1 ? 1.20f : 1.10f) : 1;
-            if (fixedMedia)
-                scale = 1;
-            s.Card.BorderlineWidth = fixedMedia ? (f ? 4 : 1) : page == 1 && s.Row >= 0 ? (f ? 4 : 1) : s.Row == 0 ? 1 : 0;
-            s.Card.BorderlineColor = (fixedMedia || page == 1) && f ? accent : new Color(1, 1, 1, f ? .8f : .28f);
-            var pos = new Position(s.X + s.W / 2f, s.Y + s.H / 2f - (f && !fixedMedia && (s.Row == 0 || page == 1 && s.Row >= 0) ? 5 : 0), 0);
+            float scale = f ? (page == 0 ? 1.14f : page == 1 ? 1.06f : 1.04f) : 1;
+            s.Card.BorderlineWidth = f && page != 2 ? 4 : 0;
+            s.Card.BorderlineColor = white;
+            if (page == 0)
+                s.Card.BoxShadow = f ? new Shadow(44, new Color(0, 0, 0, .7f), new Vector2(0, 18), new Vector2(0, 0)) : new Shadow(28, new Color(0, 0, 0, .55f), new Vector2(0, 12), new Vector2(0, 0));
+            var pos = new Position(s.X + s.W / 2f, s.Y + s.H / 2f - (f && page == 0 ? 8 : f && page == 1 ? 5 : 0), 0);
             if (animate)
             {
                 focusAnimation.AnimateTo(s.Card, "Scale", new Vector3(scale, scale, 1));
@@ -907,29 +911,33 @@ public sealed class QuietHome : NUIApplication
             if (s.FocusRing != null)
                 s.FocusRing.Opacity = f ? 1 : 0;
             if (s.Label != null && page != 2)
+            {
                 s.Label.FontFamily = "Quiet Inter " + (f ? "Semibold" : "Medium");
+                s.Label.TextColor = f ? ink : muted;
+                if (page == 0)
+                    s.Label.Position = new Position(s.Label.Position.X, TileTop + TileHeight + (f ? 30 : 20), 0);
+            }
             if (f)
                 s.Card.RaiseToTop();
         }
         if (focusAnimation != null)
             focusAnimation.Play();
-        clock.Opacity = area == 3 ? 0 : 1;
-        toolbarHint.Text = area == 3 ? slots[selected].Name : "";
-        detail.Text = page == 1 && area == 1 && slots[selected].Row >= 0 ? slots[selected].Name + " · " + slots[selected].Description : area == 0 ? "" : area == 2 ? slots[selected].Name : "";
+        bool onTile = area != 0 && selected >= 0 && selected < slots.Count;
+        detail.Text = onTile && page != 2 ? slots[selected].Description : "";
         if (page == 2)
         {
-            slots[0].Label.Text = currentVolume < 0 ? "Unavailable" : currentVolume.ToString();
+            slots[0].Label.Text = currentVolume < 0 ? "Ikke tilgjengelig" : currentVolume.ToString();
             slots[1].Label.Text = SettingName("brightness");
             slots[2].Label.Text = SettingName("game-mode");
             slots[3].Label.Text = SettingName("sleeptimer");
-            slots[4].Label.Text = currentMute < 0 ? "Unavailable" : currentMute == 1 ? "Muted" : "Sound on";
-            slots[5].Label.Text = "Pair controller";
-            slots[6].Label.Text = "Connections";
-            slots[7].Label.Text = "More settings";
-            detail.Text = "Your everyday controls";
+            slots[4].Label.Text = currentMute < 0 ? "Ikke tilgjengelig" : currentMute == 1 ? "Lyd av" : "Lyd på";
+            slots[5].Label.Text = "Koble til";
+            slots[6].Label.Text = "Tilkoblinger";
+            slots[7].Label.Text = "Flere valg";
+            detail.Text = "Dine daglige kontroller";
         }
         if (editing != "")
-            detail.Text = "Left / Right to adjust " + editing + " · Select or Back to finish";
+            detail.Text = "Venstre/høyre justerer " + (editing == "volume" ? "volum" : "lysstyrke") + " · OK eller Tilbake for å fullføre";
         WriteState("focus");
     }
     void OnKey(object sender, Window.KeyEventArgs e)
@@ -1060,16 +1068,16 @@ public sealed class QuietHome : NUIApplication
             }
             else if (k == "Down")
             {
-                if (area == 0 || area == 3)
+                if (area == 0 && Row(0).Count > 0)
                 {
                     area = 1;
-                    selected = Row(0)[0];
+                    selected = page == 0 ? Row(0)[Math.Min(SourceIndex(), Row(0).Count - 1)] : Row(0)[0];
                 }
-                else if (area == 1)
+                else if (area == 1 && Row(1).Count > 0)
                 {
                     int col = Row(0).IndexOf(selected);
                     area = 2;
-                    selected = Row(1)[page == 2 ? col : 0];
+                    selected = Row(1)[page == 2 ? Math.Max(0, Math.Min(col, Row(1).Count - 1)) : 0];
                 }
                 UpdateFocus();
             }
@@ -1079,42 +1087,23 @@ public sealed class QuietHome : NUIApplication
                 if (area == 0)
                 {
                     int next = page + d;
-                    if (next < 0 || next > 2)
-                    {
-                        area = 3;
-                        selected = Row(-1)[next < 0 ? 2 : 0];
-                        UpdateFocus();
-                    }
-                    else
+                    if (next >= 0 && next <= 2)
                     {
                         page = next;
-                        selected = 0;
+                        selected = page == 0 ? SourceIndex() : 0;
                         BuildPage();
-                    }
-                }
-                else if (area == 3)
-                {
-                    var r = Row(-1);
-                    int n = r.IndexOf(selected) + d;
-                    if (n < 0 || n >= r.Count)
-                    {
-                        area = 0;
-                        page = n < 0 ? 2 : 0;
-                        selected = 0;
-                        BuildPage();
-                    }
-                    else
-                    {
-                        selected = r[n];
-                        UpdateFocus();
                     }
                 }
                 else
                 {
+                    // Stop at the row ends instead of wrapping around.
                     var r = Row(area - 1);
-                    int n = r.IndexOf(selected);
-                    selected = r[(n + d + r.Count) % r.Count];
-                    UpdateFocus();
+                    int n = r.IndexOf(selected) + d;
+                    if (n >= 0 && n < r.Count)
+                    {
+                        selected = r[n];
+                        UpdateFocus();
+                    }
                 }
             }
             else if (k == "Return" || k == "KP_Enter")
@@ -1142,7 +1131,7 @@ public sealed class QuietHome : NUIApplication
         }
         if (library.Count == 0)
             return key == "Up" || key == "Down";
-        if ((area == 0 || area == 3) && key == "Down")
+        if (area == 0 && key == "Down")
         {
             area = 1;
             selected = 0;
@@ -1210,7 +1199,7 @@ public sealed class QuietHome : NUIApplication
             RefreshSettings();
             if (a == "brightness" && !CanEdit(a))
             {
-                ShowError("Brightness is unavailable for the current input.");
+                ShowError("Lysstyrke er ikke tilgjengelig for denne inngangen.");
                 return;
             }
             editing = a;
@@ -1238,7 +1227,7 @@ public sealed class QuietHome : NUIApplication
             if (r == 0)
                 r = sound_manager_set_master_mute(n == 1 ? 0 : 1);
             if (r != 0)
-                ShowError("Use the remote's mute button.");
+                ShowError("Bruk demp-knappen på fjernkontrollen.");
             RefreshSettings();
             UpdateFocus();
             WriteState("mute_changed");
@@ -1283,7 +1272,7 @@ public sealed class QuietHome : NUIApplication
     }
     string SettingName(string id)
     {
-        return settingNames.TryGetValue(id, out var v) ? v : "Unavailable";
+        return settingNames.TryGetValue(id, out var v) ? v : "Ikke tilgjengelig";
     }
     bool CanEdit(string id)
     {
@@ -1293,7 +1282,7 @@ public sealed class QuietHome : NUIApplication
     {
         if (!CanEdit(id))
         {
-            ShowError("This setting is unavailable for the current input.");
+            ShowError("Innstillingen er ikke tilgjengelig for denne inngangen.");
             return;
         }
         bool ok = false;
@@ -1306,7 +1295,7 @@ public sealed class QuietHome : NUIApplication
         UpdateFocus();
         bool verified = ok && SettingValue(id) == value;
         if (!verified)
-            ShowError("The TV could not apply this setting. Try Advanced settings.");
+            ShowError("TV-en kunne ikke bruke innstillingen. Prøv Avansert.");
         WriteState("setting:" + id + ":" + value + ":" + verified);
     }
     void ChangeBrightness(int delta)
@@ -1322,7 +1311,7 @@ public sealed class QuietHome : NUIApplication
         if (r == 0)
             r = sound_manager_set_master_volume(Math.Max(0, Math.Min(100, n + delta)));
         if (r != 0)
-            ShowError("Use the remote's volume buttons.");
+            ShowError("Bruk volumknappene på fjernkontrollen.");
         RefreshSettings();
         UpdateFocus();
         WriteState("volume_changed");
@@ -1331,14 +1320,14 @@ public sealed class QuietHome : NUIApplication
     {
         if (!data.Sources.Any(item => item.Id == source))
         {
-            ShowError("No available HDMI input. Choose a source from Home.");
+            ShowError("Ingen tilgjengelig HDMI-inngang. Velg en inngang på Hjem.");
             return;
         }
         ambient?.SetActive(false);
         int r = connect_source(source);
         if (r < 0)
         {
-            ShowError("Input could not be switched. Open Advanced settings to check the connection.");
+            ShowError("Kunne ikke bytte inngang. Sjekk tilkoblingen under Avansert.");
             WriteState("source_failed:" + r);
             ambient?.SetActive(page == 0 && resumed);
             return;
@@ -1357,7 +1346,7 @@ public sealed class QuietHome : NUIApplication
         int r = app_control_create(out c);
         if (r != 0)
         {
-            ShowError("Could not open the app.");
+            ShowError("Kunne ikke åpne appen.");
             ambient?.SetActive(page == 0 && resumed);
             return false;
         }
@@ -1385,7 +1374,7 @@ public sealed class QuietHome : NUIApplication
             WriteState("launch:" + id + (menuItem == null ? "" : ":" + menuItem) + ":" + r);
             if (r != 0)
             {
-                ShowError("Could not open this screen. Try Advanced settings.");
+                ShowError("Kunne ikke åpne denne siden. Prøv Avansert.");
                 ambient?.SetActive(page == 0 && resumed);
             }
             else if (library.Any(app => app.Id == id))
@@ -1428,7 +1417,7 @@ public sealed class QuietHome : NUIApplication
         stateTimer?.Stop();
         try
         {
-            File.WriteAllText(StateFile, DateTime.UtcNow.ToString("o") + "\npage=" + page + "\nselected=" + selected + "\narea=" + area + "\nactivity=" + activity + "\nkey=" + lastKey + "\nfont_loaded=" + fontLoaded + "\nstyle=free-my-tv\nbuild_ms=" + buildMilliseconds + "\nlibrary_page=" + libraryPage + "\nlibrary_count=" + library.Count + "\nlibrary_error=" + libraryError + "\nselected_name=" + (selected >= 0 && selected < slots.Count ? slots[selected].Name : "") + "\nartwork_cached=" + artworkCache.Count + "\nartwork_ready=" + ArtworkReadyCount() + "\nartwork_pending=" + ArtworkPending() + "\nartwork_views_created=" + artworkViewsCreated + "\npage_artwork_cold=" + pageArtworkCold + "\nprocess_id=" + ProcessId + "\nediting=" + editing + "\nvolume=" + currentVolume + "\nmute=" + currentMute + "\nbrightness=" + SettingValue("brightness") + "\ngame-mode=" + SettingValue("game-mode") + "\nsleeptimer=" + SettingValue("sleeptimer") + "\ndata_error=" + StateValue(data?.LastError) + "\nsources=" + StateValue(data == null ? "" : string.Join("|", data.Sources.Select(source => source.Action + ":" + source.Name + ":" + (source.Connected ? "connected" : "idle")))) + "\nrecent_keys=" + StateValue(data == null ? "" : string.Join("|", data.RecentKeys.Take(2))) + "\nright_cards=" + StateValue(data == null ? "" : string.Join("|", HomeCards().Skip(1).Take(2).Select(card => card.Name + ":" + card.Action))) + "\nweather=" + StateValue(data?.WeatherText) + "\nambient=" + StateValue(ambientStatus) + "\n");
+            File.WriteAllText(StateFile, DateTime.UtcNow.ToString("o") + "\npage=" + page + "\nselected=" + selected + "\narea=" + area + "\nactivity=" + activity + "\nkey=" + lastKey + "\nfont_loaded=" + fontLoaded + "\nstyle=cinema\nbuild_ms=" + buildMilliseconds + "\nlibrary_page=" + libraryPage + "\nlibrary_count=" + library.Count + "\nlibrary_error=" + libraryError + "\nselected_name=" + (selected >= 0 && selected < slots.Count ? slots[selected].Name : "") + "\nartwork_cached=" + artworkCache.Count + "\nartwork_ready=" + ArtworkReadyCount() + "\nartwork_pending=" + ArtworkPending() + "\nartwork_views_created=" + artworkViewsCreated + "\npage_artwork_cold=" + pageArtworkCold + "\nprocess_id=" + ProcessId + "\nediting=" + editing + "\nvolume=" + currentVolume + "\nmute=" + currentMute + "\nbrightness=" + SettingValue("brightness") + "\ngame-mode=" + SettingValue("game-mode") + "\nsleeptimer=" + SettingValue("sleeptimer") + "\ndata_error=" + StateValue(data?.LastError) + "\nsources=" + StateValue(data == null ? "" : string.Join("|", data.Sources.Select(source => source.Action + ":" + source.Name + ":" + (source.Connected ? "connected" : "idle")))) + "\nrecent_keys=" + StateValue(data == null ? "" : string.Join("|", data.RecentKeys.Take(2))) + "\nright_cards=" + StateValue(data == null ? "" : string.Join("|", HomeTiles().Select(card => card.Name + ":" + card.Action))) + "\nweather=" + StateValue(data?.WeatherText) + "\nambient=" + StateValue(ambientStatus) + "\n");
         }
         catch { }
     }

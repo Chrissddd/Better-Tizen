@@ -21,9 +21,11 @@ public sealed class NativeAmbient : IDisposable
     // the video nor ordinary images (1.0.5). Every layer is therefore sized to
     // the hero exactly. The backdrop is cropped while decoding (ScaleToFill to a
     // tiny buffer with the hero's aspect ratio) and carries its own corners.
-    const int Width = 1040, Height = 442, VideoWidth = 786, VideoHeight = 442, VideoLeft = 127, VideoTop = 0;
-    const int BackdropDecodeWidth = 47, BackdropDecodeHeight = 20;
-    const float HeroCornerRadius = 20;
+    // At 16:9 (the full-screen home background) the movie fills the area and no
+    // backdrop is created.
+    readonly int Width, Height, VideoWidth, VideoHeight, VideoLeft, VideoTop;
+    readonly int BackdropDecodeWidth, BackdropDecodeHeight;
+    readonly float HeroCornerRadius;
     readonly List<ImageView> backdrops = new List<ImageView>();
     readonly View backdropLayer, videoLayer, posterLayer;
     readonly Action<string> log;
@@ -41,22 +43,42 @@ public sealed class NativeAmbient : IDisposable
     [DllImport("libcapi-media-player.so.0", CallingConvention = CallingConvention.Cdecl)]
     static extern int player_get_play_position(IntPtr player, out int milliseconds);
 
-    public NativeAmbient(string mediaRoot, Action<string> log = null)
+    public NativeAmbient(string mediaRoot, Action<string> log = null, int width = 1040, int height = 442, float cornerRadius = 20)
     {
         this.log = log;
+        Width = width;
+        Height = height;
+        HeroCornerRadius = cornerRadius;
+        // Contain the 16:9 movie: full height when the area is wider, full width otherwise.
+        if (width * 9 >= height * 16)
+        {
+            VideoHeight = height;
+            VideoWidth = (int)Math.Round(height * 16 / 9.0);
+        }
+        else
+        {
+            VideoWidth = width;
+            VideoHeight = (int)Math.Round(width * 9 / 16.0);
+        }
+        VideoLeft = (width - VideoWidth) / 2;
+        VideoTop = (height - VideoHeight) / 2;
+        BackdropDecodeWidth = 48;
+        BackdropDecodeHeight = Math.Max(1, (int)Math.Round(48.0 * height / width));
+        bool letterboxed = VideoLeft > 0 || VideoTop > 0;
         root = new View
         {
             Size2D = new Size2D(Width, Height),
             BackgroundColor = new Color(.035f, .055f, .095f, 1),
             ClippingMode = ClippingModeType.ClipChildren,
-            CornerRadius = new Vector4(20, 20, 20, 20)
+            CornerRadius = new Vector4(HeroCornerRadius, HeroCornerRadius, HeroCornerRadius, HeroCornerRadius)
         };
         // Bottom to top: blurred backdrop, dimming, movie, matching still.
         backdropLayer = new View { Size2D = new Size2D(Width, Height) };
         videoLayer = new View { Size2D = new Size2D(Width, Height) };
         posterLayer = new View { Size2D = new Size2D(Width, Height) };
         root.Add(backdropLayer);
-        root.Add(new View { Size2D = new Size2D(Width, Height), BackgroundColor = new Color(.02f, .03f, .06f, .45f), CornerRadius = new Vector4(HeroCornerRadius, HeroCornerRadius, HeroCornerRadius, HeroCornerRadius) });
+        if (letterboxed)
+            root.Add(new View { Size2D = new Size2D(Width, Height), BackgroundColor = new Color(.02f, .03f, .06f, .45f), CornerRadius = new Vector4(HeroCornerRadius, HeroCornerRadius, HeroCornerRadius, HeroCornerRadius) });
         root.Add(videoLayer);
         root.Add(posterLayer);
         foreach (var name in new[] { "cards", "sleep", "cinema", "space", "football", "records", "cardtower", "painting", "stargazing", "stage" })
@@ -65,6 +87,8 @@ public sealed class NativeAmbient : IDisposable
             var still = Path.Combine(mediaRoot, "snoopy-" + name + ".jpg");
             if (!File.Exists(movie) || !File.Exists(still)) { continue; }
             videos.Add(movie);
+            if (letterboxed)
+            {
             var backdrop = new ImageView
             {
                 Position2D = new Position2D(0, 0),
@@ -82,6 +106,7 @@ public sealed class NativeAmbient : IDisposable
             backdropLayer.Add(backdrop);
             backdrop.ResourceUrl = still;
             backdrops.Add(backdrop);
+            }
             var poster = new ImageView
             {
                 Position2D = new Position2D(VideoLeft, VideoTop),

@@ -12,9 +12,12 @@ using Path = System.IO.Path;
 // Do not replace DALi's decoded-frame callback: it owns texture presentation.
 public sealed class NativeAmbient : IDisposable
 {
-    // Preserve the original 16:9 media inside the wider hero, with neutral
-    // side panels. Both the still and the movie use the same contained bounds.
-    const int Width = 1040, Height = 442, VideoWidth = 786, VideoHeight = 442, VideoLeft = 127, VideoTop = 0;
+    // Fill the whole hero with the 16:9 media (cover, not contain): scale to the
+    // hero's width and crop the overflow evenly top and bottom. The root view
+    // clips its children, so the still and the movie share the same bounds and
+    // there are no dark side panels.
+    const int Width = 1040, Height = 442;
+    const int VideoWidth = Width, VideoHeight = Width * 9 / 16, VideoLeft = 0, VideoTop = -(VideoHeight - Height + 1) / 2;
     readonly Action<string> log;
     readonly List<string> videos = new List<string>();
     readonly List<ImageView> posters = new List<ImageView>();
@@ -54,7 +57,7 @@ public sealed class NativeAmbient : IDisposable
                 HeightResizePolicy = ResizePolicyType.Fixed,
                 DesiredWidth = VideoWidth,
                 DesiredHeight = VideoHeight,
-                FittingMode = FittingModeType.ShrinkToFit,
+                FittingMode = FittingModeType.ScaleToFill,
                 ReleasePolicy = ReleasePolicyType.Never,
                 Opacity = 0
             };

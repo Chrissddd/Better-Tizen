@@ -12,12 +12,17 @@ using Path = System.IO.Path;
 // Do not replace DALi's decoded-frame callback: it owns texture presentation.
 public sealed class NativeAmbient : IDisposable
 {
-    // Fill the whole hero with the 16:9 media (cover, not contain): scale to the
-    // hero's width and crop the overflow evenly top and bottom. The root view
-    // clips its children, so the still and the movie share the same bounds and
-    // there are no dark side panels.
-    const int Width = 1040, Height = 442;
-    const int VideoWidth = Width, VideoHeight = Width * 9 / 16, VideoLeft = 0, VideoTop = -(VideoHeight - Height + 1) / 2;
+    // The movie must stay inside the hero: the TV's hardware video plane ignores
+    // DALi clipping, so a larger VideoView spills over the tabs and captions
+    // (seen on the QN85F with 1.0.4). Keep the 16:9 movie and its still at full
+    // hero height, centred, and fill the sides with an "ambient" backdrop: the
+    // same still decoded tiny and scaled up (a cheap GPU blur), then dimmed.
+    // Ordinary images do honour the root's clipping.
+    const int Width = 1040, Height = 442, VideoWidth = 786, VideoHeight = 442, VideoLeft = 127, VideoTop = 0;
+    const int BackdropHeight = Width * 9 / 16, BackdropTop = -(BackdropHeight - Height + 1) / 2;
+    const int BackdropDecodeWidth = 48, BackdropDecodeHeight = 27;
+    readonly List<ImageView> backdrops = new List<ImageView>();
+    readonly View backdropLayer, videoLayer, posterLayer;
     readonly Action<string> log;
     readonly List<string> videos = new List<string>();
     readonly List<ImageView> posters = new List<ImageView>();
@@ -43,12 +48,36 @@ public sealed class NativeAmbient : IDisposable
             ClippingMode = ClippingModeType.ClipChildren,
             CornerRadius = new Vector4(20, 20, 20, 20)
         };
+        // Bottom to top: blurred backdrop, dimming, movie, matching still.
+        backdropLayer = new View { Size2D = new Size2D(Width, Height) };
+        videoLayer = new View { Size2D = new Size2D(Width, Height) };
+        posterLayer = new View { Size2D = new Size2D(Width, Height) };
+        root.Add(backdropLayer);
+        root.Add(new View { Size2D = new Size2D(Width, Height), BackgroundColor = new Color(.02f, .03f, .06f, .45f) });
+        root.Add(videoLayer);
+        root.Add(posterLayer);
         foreach (var name in new[] { "cards", "sleep", "cinema", "space", "football", "records", "cardtower", "painting", "stargazing", "stage" })
         {
             var movie = Path.Combine(mediaRoot, "snoopy-" + name + ".mp4");
             var still = Path.Combine(mediaRoot, "snoopy-" + name + ".jpg");
             if (!File.Exists(movie) || !File.Exists(still)) { continue; }
             videos.Add(movie);
+            var backdrop = new ImageView
+            {
+                Position2D = new Position2D(0, BackdropTop),
+                Size2D = new Size2D(Width, BackdropHeight),
+                WidthResizePolicy = ResizePolicyType.Fixed,
+                HeightResizePolicy = ResizePolicyType.Fixed,
+                DesiredWidth = BackdropDecodeWidth,
+                DesiredHeight = BackdropDecodeHeight,
+                FittingMode = FittingModeType.ScaleToFill,
+                SamplingMode = SamplingModeType.Box,
+                ReleasePolicy = ReleasePolicyType.Never,
+                Opacity = 0
+            };
+            backdropLayer.Add(backdrop);
+            backdrop.ResourceUrl = still;
+            backdrops.Add(backdrop);
             var poster = new ImageView
             {
                 Position2D = new Position2D(VideoLeft, VideoTop),
@@ -57,11 +86,11 @@ public sealed class NativeAmbient : IDisposable
                 HeightResizePolicy = ResizePolicyType.Fixed,
                 DesiredWidth = VideoWidth,
                 DesiredHeight = VideoHeight,
-                FittingMode = FittingModeType.ScaleToFill,
+                FittingMode = FittingModeType.ShrinkToFit,
                 ReleasePolicy = ReleasePolicyType.Never,
                 Opacity = 0
             };
-            root.Add(poster);
+            posterLayer.Add(poster);
             poster.ResourceUrl = still;
             posters.Add(poster);
         }
@@ -143,8 +172,7 @@ public sealed class NativeAmbient : IDisposable
             };
             // The movie remains fully visible underneath the opaque still so
             // DALi can prepare its texture before we uncover it.
-            root.Add(video);
-            video.LowerToBottom();
+            videoLayer.Add(video);
             video.Finished += OnFinished;
             video.ResourceUrl = videos[current];
             video.Muted = true;
@@ -208,6 +236,8 @@ public sealed class NativeAmbient : IDisposable
     void ShowPoster(int index)
     {
         for (var i = 0; i < posters.Count; i++) { posters[i].Opacity = i == index ? 1 : 0; }
+        // The backdrop follows the selected clip and stays visible while it plays.
+        for (var i = 0; i < backdrops.Count; i++) { backdrops[i].Opacity = i == index ? 1 : 0; }
         shownPoster = index;
     }
 
@@ -221,7 +251,7 @@ public sealed class NativeAmbient : IDisposable
         var previous = video; video = null;
         previous.Finished -= OnFinished;
         try { previous.Stop(); } catch (Exception) { }
-        root.Remove(previous);
+        videoLayer.Remove(previous);
         previous.Dispose();
     }
 
@@ -234,7 +264,8 @@ public sealed class NativeAmbient : IDisposable
         Detach();
         disposed = true;
         timer.Dispose();
-        foreach (var poster in posters) { root.Remove(poster); poster.Dispose(); }
+        foreach (var poster in posters) { posterLayer.Remove(poster); poster.Dispose(); }
+        foreach (var backdrop in backdrops) { backdropLayer.Remove(backdrop); backdrop.Dispose(); }
         root.Dispose();
     }
 }

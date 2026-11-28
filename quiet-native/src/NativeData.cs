@@ -672,6 +672,13 @@ public sealed class NativeData
         catch (Exception e) { SetError("Weather", e.Message); }
         finally { lock (gate) { weatherRunning = false; } }
     }
+    // Round half away from zero, and never show "-0": -0.4 °C rounds to negative
+    // zero, which .NET formats with a minus sign. Adding +0.0 normalizes it.
+    public static string FormatTemperature(double celsius)
+    {
+        double rounded = Math.Round(celsius, MidpointRounding.AwayFromZero) + 0.0;
+        return rounded.ToString("0", CultureInfo.InvariantCulture);
+    }
     void UpdateWeatherText()
     {
         var item = preferences.Weather;
@@ -684,6 +691,6 @@ public sealed class NativeData
         }
         string description = item.Code == 0 ? "Klart" : item.Code == 1 ? "Lettskyet" : item.Code == 2 ? "Delvis skyet" : item.Code == 3 ? "Skyet" : item.Code == 45 || item.Code == 48 ? "Tåke" : item.Code >= 71 && item.Code <= 77 || item.Code == 85 || item.Code == 86 ? "Snø" : item.Code >= 95 ? "Torden" : item.Code >= 51 ? "Regn" : "Vær";
         WeatherSymbol = item.Code == 0 ? (item.IsDay ? "☀" : "☾") : description == "Snø" ? "❄" : description == "Regn" || description == "Torden" ? "☂" : "☁";
-        WeatherText = Math.Round(item.Temperature, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture) + "° · " + description;
+        WeatherText = FormatTemperature(item.Temperature) + "° · " + description;
     }
 }

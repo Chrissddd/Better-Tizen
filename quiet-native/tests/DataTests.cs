@@ -59,6 +59,8 @@ public static class DataTests
    Check(File.Exists(corruptState)&&File.Exists(recovered.QuarantinedPreferences),"New saves never overwrite the quarantined copy");
    File.WriteAllText(corruptState,"null");var empty=new NativeData(corruptRoot,corruptState);
    Check(empty.LastError.StartsWith("Preferences:")&&!File.Exists(corruptState),"Treat a null preferences document as unreadable");
+   Check(NativeData.FormatTemperature(-0.3)=="0"&&NativeData.FormatTemperature(-0.0)=="0"&&NativeData.FormatTemperature(0.4)=="0","Never show negative zero degrees");
+   Check(NativeData.FormatTemperature(-0.5)=="-1"&&NativeData.FormatTemperature(2.5)=="3"&&NativeData.FormatTemperature(-7.6)=="-8","Round temperatures half away from zero");
    Console.WriteLine("PASS "+checks+" native data checks");return 0;
   }finally{Directory.Delete(root,true);}
  }

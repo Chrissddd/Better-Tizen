@@ -683,8 +683,11 @@ public sealed class QuietHome : NUIApplication
             }
             else
             {
-                AddBrandImage(card, "brands/playstation.svg", 22, h / 2 - 26, 52, 52);
-                AddBrandImage(card, "brands/playstation5.svg", 91, h / 2 - 18, 144, 36);
+                // Symbol + wordmark, scaled down to fit narrow home tiles and centred.
+                float k = Math.Min(1f, (w - 40f) / (52 + 17 + 144));
+                int icon = (int)(52 * k), gap = (int)(17 * k), word = (int)(144 * k), wordHeight = (int)(36 * k), left = (w - icon - gap - word) / 2;
+                AddBrandImage(card, "brands/playstation.svg", left, h / 2 - icon / 2, icon, icon);
+                AddBrandImage(card, "brands/playstation5.svg", left + icon + gap, h / 2 - wordHeight / 2, word, wordHeight);
             }
             return;
         }

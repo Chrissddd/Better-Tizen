@@ -164,7 +164,10 @@ internal sealed class NativeHomeWatcher : IDisposable
             }
             catch (Exception error) { bool errorChanged; lock (gate) { if (disposed) return; reads++; string message = error.GetType().Name + ": " + error.Message; errorChanged = lastError != message || lastAction != "foreground_read_failed"; lastError = message; lastAction = "foreground_read_failed"; homeSamples = 0; homeSeenAt = 0; } if (errorChanged) Publish(); return; }
             bool changed;
-            int observedGeneration;
+            int observedGeneration = 0;
+            // File and diagnostics output happens after the lock is released so
+            // the UI thread's lifecycle callbacks never wait on storage.
+            bool publishAndStop = false;
             lock (gate)
             {
                 if (disposed)
@@ -200,25 +203,31 @@ internal sealed class NativeHomeWatcher : IDisposable
                         lastAction = "external_grace_expired";
                         changed = true;
                     }
-                    if (changed)
-                        Publish();
-                    return;
+                    publishAndStop = true;
                 }
-                if (homeSamples == 0)
-                    homeSeenAt = Environment.TickCount64;
-                homeSamples++;
-                if (homeSamples < 2 || Environment.TickCount64 - homeSeenAt < 500)
+                else
                 {
-                    lastAction = "home_waiting_for_stable_foreground";
-                    if (changed)
-                        Publish();
-                    return;
+                    if (homeSamples == 0)
+                        homeSeenAt = Environment.TickCount64;
+                    homeSamples++;
+                    if (homeSamples < 2 || Environment.TickCount64 - homeSeenAt < 500)
+                    {
+                        lastAction = "home_waiting_for_stable_foreground";
+                        publishAndStop = true;
+                    }
+                    else if (!hasResumed || awaitingExternal && Environment.TickCount64 < graceUntil)
+                        return;
+                    else if (Environment.TickCount64 - lastLaunch < 2000)
+                        return;
+                    else
+                        observedGeneration = generation;
                 }
-                if (!hasResumed || awaitingExternal && Environment.TickCount64 < graceUntil)
-                    return;
-                if (Environment.TickCount64 - lastLaunch < 2000)
-                    return;
-                observedGeneration = generation;
+            }
+            if (publishAndStop)
+            {
+                if (changed)
+                    Publish();
+                return;
             }
             // A stale CSFS foreground value in standby must never wake the television.
             if (!await PowerIsOn())

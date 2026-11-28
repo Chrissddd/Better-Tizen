@@ -45,6 +45,20 @@ public static class DataTests
    var persisted=JsonSerializer.Deserialize<NativePreferences>(File.ReadAllText(state));
    Check(persisted.Usage.Single(x=>x.Key=="app:IkWsFHtOY9.Stremio").Count==9,"Preserve imported true launch count and increment successes");
    Check(persisted.Usage.Count>12,"MRU bounding does not discard usage count history");
+   Check(!Directory.EnumerateFiles(root,"*.tmp").Any(),"Durable save leaves no temporary files");
+   Check(data.LastError=="","Successful saves leave no stale data error");
+   // An unreadable preferences file (power cut, disk error) must never be silently overwritten.
+   string corruptRoot=Path.Combine(root,"corrupt");Directory.CreateDirectory(corruptRoot);
+   File.Copy(Path.Combine(root,"dusk-settings.json"),Path.Combine(corruptRoot,"dusk-settings.json"));
+   string corruptState=Path.Combine(corruptRoot,"state.json");File.WriteAllText(corruptState,"{\"FavoriteKeys\":[\"app:trunc");
+   var recovered=new NativeData(corruptRoot,corruptState);Discovery(recovered,sources,apps);
+   Check(recovered.LastError.StartsWith("Preferences:"),"Report unreadable preferences");
+   Check(!File.Exists(corruptState)&&File.Exists(recovered.QuarantinedPreferences)&&File.ReadAllText(recovered.QuarantinedPreferences)=="{\"FavoriteKeys\":[\"app:trunc","Move unreadable preferences aside unchanged");
+   Check(recovered.FavoriteKeys.SequenceEqual(expected),"Re-import Dusk favorites after unreadable preferences");
+   recovered.RecordLaunch("hdmi:16");
+   Check(File.Exists(corruptState)&&File.Exists(recovered.QuarantinedPreferences),"New saves never overwrite the quarantined copy");
+   File.WriteAllText(corruptState,"null");var empty=new NativeData(corruptRoot,corruptState);
+   Check(empty.LastError.StartsWith("Preferences:")&&!File.Exists(corruptState),"Treat a null preferences document as unreadable");
    Console.WriteLine("PASS "+checks+" native data checks");return 0;
   }finally{Directory.Delete(root,true);}
  }

@@ -21,6 +21,12 @@ public sealed class QuietHome : NUIApplication
     static string LocalData => Path.Combine(Tizen.Applications.Application.Current.DirectoryInfo.Data, "quiet-local.json");
     NativeData data; NativeAmbient ambient; NativeHomeWatcher watcher; bool resumed = true; string ambientStatus = "";
     Tizen.NUI.Timer startupSetupTimer; bool startupSetupStarted; int startupSetupAttempts;
+    // High-frequency activities (focus moves, artwork decode callbacks) are
+    // coalesced so a key press never waits on a synchronous state-file write.
+    const int StateCoalesceMilliseconds = 250;
+    static readonly HashSet<string> CoalescedActivities = new HashSet<string>(StringComparer.Ordinal) { "focus", "artwork_ready" };
+    static readonly int ProcessId = Environment.ProcessId;
+    Tizen.NUI.Timer stateTimer; string pendingStateActivity;
     Tizen.NUI.Timer qaTimer; BetterTizen.Diagnostics.OwnWindowCapture qaCapture; bool qaCaptureFinished; int qaPage; long qaWaitStarted;
     TextLabel dateLabel, weatherLabel;
     Tizen.NUI.Timer holdTimer; bool holdPending, holdHandled, suppressEnterRelease;
@@ -149,12 +155,7 @@ public sealed class QuietHome : NUIApplication
         if (e.ReceivedAppControl.ExtraData.TryGet("quiet_page", out requested) && requested == "settings")
             OpenSettings("settings_request");
         else if (requested == "apps")
-        {
-            page = 1;
-            area = 1;
-            selected = 0;
-            BuildPage();
-        }
+            OpenApps("apps_request");
         else
         {
             string origin;
@@ -182,6 +183,8 @@ public sealed class QuietHome : NUIApplication
         qaTimer?.Stop();
         qaCapture?.Dispose();
         qaTimer?.Dispose();
+        FlushState(pendingStateActivity ?? "terminating");
+        stateTimer?.Dispose();
         base.OnTerminate();
     }
     void Home(string activity)
@@ -199,6 +202,19 @@ public sealed class QuietHome : NUIApplication
             BuildPage();
             WriteState(activity);
         }
+    }
+    void OpenApps(string activity)
+    {
+        clockTimer?.Start();
+        CancelHold();
+        movingFavorite = false;
+        editing = "";
+        page = 1;
+        area = 1;
+        selected = 0;
+        libraryPage = 0;
+        BuildPage();
+        WriteState(activity);
     }
     void OpenSettings(string activity)
     {
@@ -1387,9 +1403,32 @@ public sealed class QuietHome : NUIApplication
     }
     void WriteState(string activity)
     {
+        if (!CoalescedActivities.Contains(activity))
+        {
+            FlushState(activity);
+            return;
+        }
+        pendingStateActivity = activity;
+        if (stateTimer == null)
+        {
+            stateTimer = new Tizen.NUI.Timer(StateCoalesceMilliseconds);
+            stateTimer.Tick += (sender, args) =>
+            {
+                if (pendingStateActivity != null)
+                    FlushState(pendingStateActivity);
+                return false;
+            };
+        }
+        if (!stateTimer.IsRunning())
+            stateTimer.Start();
+    }
+    void FlushState(string activity)
+    {
+        pendingStateActivity = null;
+        stateTimer?.Stop();
         try
         {
-            File.WriteAllText(StateFile, DateTime.UtcNow.ToString("o") + "\npage=" + page + "\nselected=" + selected + "\narea=" + area + "\nactivity=" + activity + "\nkey=" + lastKey + "\nfont_loaded=" + fontLoaded + "\nstyle=free-my-tv\nbuild_ms=" + buildMilliseconds + "\nlibrary_page=" + libraryPage + "\nlibrary_count=" + library.Count + "\nlibrary_error=" + libraryError + "\nselected_name=" + (selected >= 0 && selected < slots.Count ? slots[selected].Name : "") + "\nartwork_cached=" + artworkCache.Count + "\nartwork_ready=" + ArtworkReadyCount() + "\nartwork_pending=" + ArtworkPending() + "\nartwork_views_created=" + artworkViewsCreated + "\npage_artwork_cold=" + pageArtworkCold + "\nprocess_id=" + Process.GetCurrentProcess().Id + "\nediting=" + editing + "\nvolume=" + currentVolume + "\nmute=" + currentMute + "\nbrightness=" + SettingValue("brightness") + "\ngame-mode=" + SettingValue("game-mode") + "\nsleeptimer=" + SettingValue("sleeptimer") + "\ndata_error=" + StateValue(data?.LastError) + "\nsources=" + StateValue(data == null ? "" : string.Join("|", data.Sources.Select(source => source.Action + ":" + source.Name + ":" + (source.Connected ? "connected" : "idle")))) + "\nrecent_keys=" + StateValue(data == null ? "" : string.Join("|", data.RecentKeys.Take(2))) + "\nright_cards=" + StateValue(data == null ? "" : string.Join("|", HomeCards().Skip(1).Take(2).Select(card => card.Name + ":" + card.Action))) + "\nweather=" + StateValue(data?.WeatherText) + "\nambient=" + StateValue(ambientStatus) + "\n");
+            File.WriteAllText(StateFile, DateTime.UtcNow.ToString("o") + "\npage=" + page + "\nselected=" + selected + "\narea=" + area + "\nactivity=" + activity + "\nkey=" + lastKey + "\nfont_loaded=" + fontLoaded + "\nstyle=free-my-tv\nbuild_ms=" + buildMilliseconds + "\nlibrary_page=" + libraryPage + "\nlibrary_count=" + library.Count + "\nlibrary_error=" + libraryError + "\nselected_name=" + (selected >= 0 && selected < slots.Count ? slots[selected].Name : "") + "\nartwork_cached=" + artworkCache.Count + "\nartwork_ready=" + ArtworkReadyCount() + "\nartwork_pending=" + ArtworkPending() + "\nartwork_views_created=" + artworkViewsCreated + "\npage_artwork_cold=" + pageArtworkCold + "\nprocess_id=" + ProcessId + "\nediting=" + editing + "\nvolume=" + currentVolume + "\nmute=" + currentMute + "\nbrightness=" + SettingValue("brightness") + "\ngame-mode=" + SettingValue("game-mode") + "\nsleeptimer=" + SettingValue("sleeptimer") + "\ndata_error=" + StateValue(data?.LastError) + "\nsources=" + StateValue(data == null ? "" : string.Join("|", data.Sources.Select(source => source.Action + ":" + source.Name + ":" + (source.Connected ? "connected" : "idle")))) + "\nrecent_keys=" + StateValue(data == null ? "" : string.Join("|", data.RecentKeys.Take(2))) + "\nright_cards=" + StateValue(data == null ? "" : string.Join("|", HomeCards().Skip(1).Take(2).Select(card => card.Name + ":" + card.Action))) + "\nweather=" + StateValue(data?.WeatherText) + "\nambient=" + StateValue(ambientStatus) + "\n");
         }
         catch { }
     }

@@ -51,7 +51,25 @@ internal static class NativeDiagnostics
             get; set;
         }
     }
+    // config.json lives in the read-only package resources, so it cannot change
+    // while the process runs. Validate it once; expiry is still checked per use.
+    private static readonly object configurationGate = new object();
+    private static bool configurationRead;
+    private static Configuration configuration;
     private static Configuration Load()
+    {
+        lock (configurationGate)
+        {
+            if (!configurationRead)
+            {
+                try { configuration = ReadConfiguration(); }
+                catch { configuration = null; }
+                configurationRead = true;
+            }
+        }
+        return Current(configuration) ? configuration : null;
+    }
+    private static Configuration ReadConfiguration()
     {
         string path = Path.Combine(resourceRoot ?? Tizen.Applications.Application.Current.DirectoryInfo.Resource, "config.json");
         if (!File.Exists(path))
@@ -66,7 +84,7 @@ internal static class NativeDiagnostics
         foreach (char c in config.token)
             if (!Uri.IsHexDigit(c))
                 return null;
-        return Current(config) ? config : null;
+        return config;
     }
     private static bool Current(Configuration config)
     {

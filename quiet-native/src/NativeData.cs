@@ -105,6 +105,14 @@ public sealed class NativeData
     NativePreferences preferences;
     bool weatherRunning;
     long lastWeatherAttempt;
+    // Errors are tracked per area so a transient failure (for example weather
+    // before the network is up at boot) disappears once that area succeeds.
+    readonly object errorGate = new object();
+    readonly Dictionary<string, string> errors = new Dictionary<string, string>();
+    readonly List<string> errorOrder = new List<string>();
+    List<LibraryApp> catalogCache;
+    DateTime catalogStamp;
+    long catalogLength = -1;
     public List<SourceItem> Sources { get; private set; } = new List<SourceItem>();
     public List<LibraryApp> Apps { get; private set; } = new List<LibraryApp>();
     public List<string> RecentKeys { get; private set; } = new List<string>();
@@ -113,7 +121,33 @@ public sealed class NativeData
     public string WeatherText { get; private set; } = "";
     public string WeatherCity => "Oslo";
     public string WeatherSymbol { get; private set; } = "";
-    public string LastError { get; private set; } = "";
+    public string LastError
+    {
+        get
+        {
+            lock (errorGate)
+                return string.Join("; ", errorOrder.Select(area => area + ": " + errors[area]));
+        }
+    }
+    void SetError(string area, string message)
+    {
+        lock (errorGate)
+        {
+            if (!errors.ContainsKey(area))
+                errorOrder.Add(area);
+            errors[area] = message ?? "";
+        }
+    }
+    void ClearError(string area)
+    {
+        lock (errorGate)
+        {
+            if (errors.Remove(area))
+                errorOrder.Remove(area);
+        }
+    }
+    /// <summary>Path of the last unreadable preferences file that was moved aside, if any.</summary>
+    public string QuarantinedPreferences { get; private set; } = "";
     public string LastSourceJson { get; private set; } = "";
     public int LastAppResult { get; private set; } = int.MinValue;
     public List<NativeAppInfo> InstalledApps { get; private set; } = new List<NativeAppInfo>();
@@ -136,12 +170,7 @@ public sealed class NativeData
     {
         this.resourceRoot = Path.GetFullPath(resourceRoot);
         this.statePath = Path.GetFullPath(statePath);
-        try
-        {
-            preferences = File.Exists(this.statePath) ? JsonSerializer.Deserialize<NativePreferences>(File.ReadAllText(this.statePath), JsonOptions) : null;
-        }
-        catch (Exception e) { LastError = "Preferences: " + e.Message; }
-        preferences = preferences ?? new NativePreferences();
+        preferences = LoadPreferences();
         preferences.FavoriteKeys = preferences.FavoriteKeys ?? new List<string>();
         preferences.Usage = preferences.Usage ?? new List<NativeRecent>();
         preferences.RecentKeys = preferences.RecentKeys ?? new List<string>();
@@ -166,10 +195,37 @@ public sealed class NativeData
                 }
             }
         }
-        catch (Exception e) { LastError = "Source map: " + e.Message; }
+        catch (Exception e) { SetError("Source map", e.Message); }
         if (!File.Exists(this.statePath))
             ImportDuskSeed();
         UpdateWeatherText();
+    }
+    NativePreferences LoadPreferences()
+    {
+        if (!File.Exists(statePath))
+            return new NativePreferences();
+        try
+        {
+            var loaded = JsonSerializer.Deserialize<NativePreferences>(File.ReadAllText(statePath), JsonOptions);
+            if (loaded != null)
+                return loaded;
+            throw new InvalidDataException("Preferences file is empty.");
+        }
+        catch (Exception e)
+        {
+            // Never let the next Save() silently overwrite favorites and history
+            // that could still be recovered by hand. Move the unreadable file
+            // aside; the constructor then re-imports the Dusk seed, if present.
+            SetError("Preferences", e.Message);
+            try
+            {
+                string quarantine = statePath + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                File.Move(statePath, quarantine, false);
+                QuarantinedPreferences = quarantine;
+            }
+            catch (Exception moveError) { SetError("Preferences", e.Message + " (could not move aside: " + moveError.Message + ")"); }
+            return new NativePreferences();
+        }
     }
     public bool Refresh()
     {
@@ -219,8 +275,9 @@ public sealed class NativeData
                 }
                 RebuildKeys();
             }
+            ClearError("Sources");
         }
-        catch (Exception e) { LastError = "Sources: " + e.Message; }
+        catch (Exception e) { SetError("Sources", e.Message); }
     }
     public static List<SourceItem> ParseSources(string raw, IDictionary<int, int> sourcePorts = null)
     {
@@ -375,30 +432,47 @@ public sealed class NativeData
             LastAppResult = result;
             if (result != 0)
             {
-                LastError = "Apps: native result " + result;
+                SetError("Apps", "native result " + result);
                 return;
             }
             InstalledApps = installed;
-            var catalog = new List<LibraryApp>();
-            string catalogPath = Path.Combine(resourceRoot, "apps.json");
-            if (File.Exists(catalogPath))
-                catalog = JsonSerializer.Deserialize<List<LibraryApp>>(File.ReadAllText(catalogPath), JsonOptions) ?? catalog;
+            var catalog = LoadCatalog();
+            var catalogIndex = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (int i = 0; i < catalog.Count; i++)
+                if (catalog[i]?.Id != null && !catalogIndex.ContainsKey(catalog[i].Id))
+                    catalogIndex[catalog[i].Id] = i;
             var candidates = new List<LibraryApp>();
             foreach (var actual in installed.Where(AllowedApp))
             {
-                var known = catalog.FirstOrDefault(x => x.Id == actual.Id);
+                var known = catalogIndex.TryGetValue(actual.Id, out int index) ? catalog[index] : null;
                 candidates.Add(known ?? new LibraryApp { Name = string.IsNullOrWhiteSpace(actual.Name) ? actual.Id : actual.Name, Id = actual.Id, Asset = "", Description = "Installert på TV-en", Fit = "contain", Background = "#FFFFFF", Width = 640, Height = 360 });
             }
             // Prefer the real store launcher over the native YouTube duplicate when both exist.
             if (candidates.Any(x => x.Id == "9Ur5IzDKqV.TizenYouTube"))
                 candidates.RemoveAll(x => x.Id == "com.samsung.tv.cobalt-yt");
-            Apps = candidates.OrderBy(x => catalog.FindIndex(y => y.Id == x.Id) < 0 ? int.MaxValue : catalog.FindIndex(y => y.Id == x.Id)).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+            Apps = candidates.OrderBy(x => catalogIndex.TryGetValue(x.Id, out int position) ? position : int.MaxValue).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
             lock (gate)
             {
                 RebuildKeys();
             }
+            ClearError("Apps");
         }
-        catch (Exception e) { LastError = "Apps: " + e.Message; }
+        catch (Exception e) { SetError("Apps", e.Message); }
+    }
+    // The catalog ships read-only inside the package, so parse it once and only
+    // re-read it if the file actually changes (refreshes run every 30 seconds).
+    List<LibraryApp> LoadCatalog()
+    {
+        string catalogPath = Path.Combine(resourceRoot, "apps.json");
+        var info = new FileInfo(catalogPath);
+        if (!info.Exists)
+            return new List<LibraryApp>();
+        if (catalogCache != null && info.LastWriteTimeUtc == catalogStamp && info.Length == catalogLength)
+            return catalogCache;
+        catalogCache = JsonSerializer.Deserialize<List<LibraryApp>>(File.ReadAllText(catalogPath), JsonOptions) ?? new List<LibraryApp>();
+        catalogStamp = info.LastWriteTimeUtc;
+        catalogLength = info.Length;
+        return catalogCache;
     }
     static readonly HashSet<string> ConsumerSystemApps = new HashSet<string> { "org.tizen.netflix-app", "org.tizen.primevideo", "com.samsung.tv.aria-video", "com.samsung.tv.cobalt-yt", "com.samsung.tv.cobalt-ytkids", "com.samsung.tv.cobalt-yttv", "com.samsung.tv.cobalt-gpm", "org.tizen.browser" };
     static readonly HashSet<string> HiddenApps = new HashSet<string> { "DuskLaunch.Dusk", "com.samsung.tv.bixby-promotion", "org.bettertizen.home", "org.bettertizen.probe", "org.bettertizen.authprobe", "org.bettertizen.permissionprobe", "NuvioTV001.EngineFsService", "NuvioTV001.PluginService", "2025ePop01.SmartTV", "yL49PNFmjW.PromotionApp", "w2VwCK465D.OTApp", "25emanual2.emanual" };
@@ -512,7 +586,7 @@ public sealed class NativeData
                     preferences.FavoriteKeys.Add("app:NuvioTV001.NuvioTV");
             }
         }
-        catch (Exception e) { LastError = "Dusk import: " + e.Message; }
+        catch (Exception e) { SetError("Dusk import", e.Message); }
     }
     string ImportKey(string key)
     {
@@ -535,11 +609,26 @@ public sealed class NativeData
         {
             string directory = Path.GetDirectoryName(statePath);
             Directory.CreateDirectory(directory);
-            string temporary = statePath + ".tmp";
-            File.WriteAllText(temporary, JsonSerializer.Serialize(preferences, JsonOptions));
-            File.Move(temporary, statePath, true);
+            // Flush to storage before the atomic rename: a power cut (the normal
+            // way a TV is switched off) must leave either the old or the new
+            // complete file, never a truncated one that loses all favorites.
+            string temporary = statePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    JsonSerializer.Serialize(stream, preferences, JsonOptions);
+                    stream.Flush(true);
+                }
+                File.Move(temporary, statePath, true);
+            }
+            finally
+            {
+                try { if (File.Exists(temporary)) File.Delete(temporary); } catch { }
+            }
+            ClearError("Save");
         }
-        catch (Exception e) { LastError = "Save: " + e.Message; }
+        catch (Exception e) { SetError("Save", e.Message); }
     }
     public void RefreshWeather()
     {
@@ -578,8 +667,9 @@ public sealed class NativeData
                     Save();
                 }
             }
+            ClearError("Weather");
         }
-        catch (Exception e) { LastError = "Weather: " + e.Message; }
+        catch (Exception e) { SetError("Weather", e.Message); }
         finally { lock (gate) { weatherRunning = false; } }
     }
     void UpdateWeatherText()

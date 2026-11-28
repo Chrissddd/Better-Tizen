@@ -24,11 +24,14 @@ namespace BetterTizen.Diagnostics
         public static OwnWindowCapture Start(Window window, string privatePngPath,
             Action<byte[], string> complete, int width = 1920, int height = 1080)
         {
-            if (window == null) throw new ArgumentNullException(nameof(window));
-            if (complete == null) throw new ArgumentNullException(nameof(complete));
+            if (window == null)
+                throw new ArgumentNullException(nameof(window));
+            if (complete == null)
+                throw new ArgumentNullException(nameof(complete));
             if (String.IsNullOrEmpty(privatePngPath) || !Path.IsPathRooted(privatePngPath))
                 throw new ArgumentException("Use an absolute app-private PNG path.", nameof(privatePngPath));
-            if (width <= 0 || height <= 0) throw new ArgumentOutOfRangeException(nameof(width));
+            if (width <= 0 || height <= 0)
+                throw new ArgumentOutOfRangeException(nameof(width));
             Directory.CreateDirectory(Path.GetDirectoryName(privatePngPath));
             var request = new OwnWindowCapture(privatePngPath, complete);
             try
@@ -49,9 +52,14 @@ namespace BetterTizen.Diagnostics
 
         private void OnFinished(object sender, CaptureFinishedEventArgs args)
         {
-            if (finished) return;
+            if (finished)
+                return;
             finished = true;
-            if (!args.Success) { complete(null, "Dali scene capture failed."); return; }
+            if (!args.Success)
+            {
+                complete(null, "Dali scene capture failed.");
+                return;
+            }
             byte[] png;
             try
             {
@@ -67,7 +75,8 @@ namespace BetterTizen.Diagnostics
 
         public void Dispose()
         {
-            if (capture == null) return;
+            if (capture == null)
+                return;
             capture.Finished -= OnFinished;
             capture.Dispose();
             capture = null;

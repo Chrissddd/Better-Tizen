@@ -12,9 +12,22 @@ using Path = System.IO.Path;
 // Do not replace DALi's decoded-frame callback: it owns texture presentation.
 public sealed class NativeAmbient : IDisposable
 {
-    // Preserve the original 16:9 media inside the wider hero, with neutral
-    // side panels. Both the still and the movie use the same contained bounds.
-    const int Width = 1040, Height = 442, VideoWidth = 786, VideoHeight = 442, VideoLeft = 127, VideoTop = 0;
+    // The movie must stay inside the hero: the TV's hardware video plane ignores
+    // DALi clipping, so a larger VideoView spills over the tabs and captions
+    // (seen on the QN85F with 1.0.4). Keep the 16:9 movie and its still at full
+    // hero height, centred, and fill the sides with an "ambient" backdrop: the
+    // same still decoded tiny and scaled up (a cheap GPU blur), then dimmed.
+    // Nothing may rely on the root's clipping: on the QN85F it clipped neither
+    // the video nor ordinary images (1.0.5). Every layer is therefore sized to
+    // the hero exactly. The backdrop is cropped while decoding (ScaleToFill to a
+    // tiny buffer with the hero's aspect ratio) and carries its own corners.
+    // At 16:9 (the full-screen home background) the movie fills the area and no
+    // backdrop is created.
+    readonly int Width, Height, VideoWidth, VideoHeight, VideoLeft, VideoTop;
+    readonly int BackdropDecodeWidth, BackdropDecodeHeight;
+    readonly float HeroCornerRadius;
+    readonly List<ImageView> backdrops = new List<ImageView>();
+    readonly View backdropLayer, videoLayer, posterLayer;
     readonly Action<string> log;
     readonly List<string> videos = new List<string>();
     readonly List<ImageView> posters = new List<ImageView>();
@@ -30,22 +43,70 @@ public sealed class NativeAmbient : IDisposable
     [DllImport("libcapi-media-player.so.0", CallingConvention = CallingConvention.Cdecl)]
     static extern int player_get_play_position(IntPtr player, out int milliseconds);
 
-    public NativeAmbient(string mediaRoot, Action<string> log = null)
+    public NativeAmbient(string mediaRoot, Action<string> log = null, int width = 1040, int height = 442, float cornerRadius = 20)
     {
         this.log = log;
+        Width = width;
+        Height = height;
+        HeroCornerRadius = cornerRadius;
+        // Contain the 16:9 movie: full height when the area is wider, full width otherwise.
+        if (width * 9 >= height * 16)
+        {
+            VideoHeight = height;
+            VideoWidth = (int)Math.Round(height * 16 / 9.0);
+        }
+        else
+        {
+            VideoWidth = width;
+            VideoHeight = (int)Math.Round(width * 9 / 16.0);
+        }
+        VideoLeft = (width - VideoWidth) / 2;
+        VideoTop = (height - VideoHeight) / 2;
+        BackdropDecodeWidth = 48;
+        BackdropDecodeHeight = Math.Max(1, (int)Math.Round(48.0 * height / width));
+        bool letterboxed = VideoLeft > 0 || VideoTop > 0;
         root = new View
         {
             Size2D = new Size2D(Width, Height),
             BackgroundColor = new Color(.035f, .055f, .095f, 1),
             ClippingMode = ClippingModeType.ClipChildren,
-            CornerRadius = new Vector4(20, 20, 20, 20)
+            CornerRadius = new Vector4(HeroCornerRadius, HeroCornerRadius, HeroCornerRadius, HeroCornerRadius)
         };
+        // Bottom to top: blurred backdrop, dimming, movie, matching still.
+        backdropLayer = new View { Size2D = new Size2D(Width, Height) };
+        videoLayer = new View { Size2D = new Size2D(Width, Height) };
+        posterLayer = new View { Size2D = new Size2D(Width, Height) };
+        root.Add(backdropLayer);
+        if (letterboxed)
+            root.Add(new View { Size2D = new Size2D(Width, Height), BackgroundColor = new Color(.02f, .03f, .06f, .45f), CornerRadius = new Vector4(HeroCornerRadius, HeroCornerRadius, HeroCornerRadius, HeroCornerRadius) });
+        root.Add(videoLayer);
+        root.Add(posterLayer);
         foreach (var name in new[] { "cards", "sleep", "cinema", "space", "football", "records", "cardtower", "painting", "stargazing", "stage" })
         {
             var movie = Path.Combine(mediaRoot, "snoopy-" + name + ".mp4");
             var still = Path.Combine(mediaRoot, "snoopy-" + name + ".jpg");
             if (!File.Exists(movie) || !File.Exists(still)) { continue; }
             videos.Add(movie);
+            if (letterboxed)
+            {
+            var backdrop = new ImageView
+            {
+                Position2D = new Position2D(0, 0),
+                Size2D = new Size2D(Width, Height),
+                CornerRadius = new Vector4(HeroCornerRadius, HeroCornerRadius, HeroCornerRadius, HeroCornerRadius),
+                WidthResizePolicy = ResizePolicyType.Fixed,
+                HeightResizePolicy = ResizePolicyType.Fixed,
+                DesiredWidth = BackdropDecodeWidth,
+                DesiredHeight = BackdropDecodeHeight,
+                FittingMode = FittingModeType.ScaleToFill,
+                SamplingMode = SamplingModeType.Box,
+                ReleasePolicy = ReleasePolicyType.Never,
+                Opacity = 0
+            };
+            backdropLayer.Add(backdrop);
+            backdrop.ResourceUrl = still;
+            backdrops.Add(backdrop);
+            }
             var poster = new ImageView
             {
                 Position2D = new Position2D(VideoLeft, VideoTop),
@@ -58,7 +119,7 @@ public sealed class NativeAmbient : IDisposable
                 ReleasePolicy = ReleasePolicyType.Never,
                 Opacity = 0
             };
-            root.Add(poster);
+            posterLayer.Add(poster);
             poster.ResourceUrl = still;
             posters.Add(poster);
         }
@@ -140,8 +201,7 @@ public sealed class NativeAmbient : IDisposable
             };
             // The movie remains fully visible underneath the opaque still so
             // DALi can prepare its texture before we uncover it.
-            root.Add(video);
-            video.LowerToBottom();
+            videoLayer.Add(video);
             video.Finished += OnFinished;
             video.ResourceUrl = videos[current];
             video.Muted = true;
@@ -205,6 +265,8 @@ public sealed class NativeAmbient : IDisposable
     void ShowPoster(int index)
     {
         for (var i = 0; i < posters.Count; i++) { posters[i].Opacity = i == index ? 1 : 0; }
+        // The backdrop follows the selected clip and stays visible while it plays.
+        for (var i = 0; i < backdrops.Count; i++) { backdrops[i].Opacity = i == index ? 1 : 0; }
         shownPoster = index;
     }
 
@@ -218,7 +280,7 @@ public sealed class NativeAmbient : IDisposable
         var previous = video; video = null;
         previous.Finished -= OnFinished;
         try { previous.Stop(); } catch (Exception) { }
-        root.Remove(previous);
+        videoLayer.Remove(previous);
         previous.Dispose();
     }
 
@@ -231,7 +293,8 @@ public sealed class NativeAmbient : IDisposable
         Detach();
         disposed = true;
         timer.Dispose();
-        foreach (var poster in posters) { root.Remove(poster); poster.Dispose(); }
+        foreach (var poster in posters) { posterLayer.Remove(poster); poster.Dispose(); }
+        foreach (var backdrop in backdrops) { backdropLayer.Remove(backdrop); backdrop.Dispose(); }
         root.Dispose();
     }
 }

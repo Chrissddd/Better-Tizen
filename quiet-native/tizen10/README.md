@@ -1,7 +1,7 @@
 # Quiet Home for Tizen 10
 
 The standalone .NET/NUI port installs as **`org.bettertizen.home`**, version
-**1.0.5** in source (1.0.4 is the last build installed on the TV). It keeps its resources and preferences inside its own application
+**1.0.6** in source and on the TV. It keeps its resources and preferences inside its own application
 directories. It does not replace Bixby Promotion or write Samsung's main-operation
 default-app assignment.
 
@@ -124,7 +124,7 @@ After reviewing the package and preparing your own Developer Mode connection,
 standard SDK deployment is:
 
 ```sh
-tizen install -s TV_IP:26101 -n org.bettertizen.home-1.0.5.tpk -- quiet-native/tizen10/.local/packages-out
+tizen install -s TV_IP:26101 -n org.bettertizen.home-1.0.6.tpk -- quiet-native/tizen10/.local/packages-out
 tizen run -s TV_IP:26101 -p org.bettertizen.home
 ```
 

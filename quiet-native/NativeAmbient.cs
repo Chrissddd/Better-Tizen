@@ -17,10 +17,13 @@ public sealed class NativeAmbient : IDisposable
     // (seen on the QN85F with 1.0.4). Keep the 16:9 movie and its still at full
     // hero height, centred, and fill the sides with an "ambient" backdrop: the
     // same still decoded tiny and scaled up (a cheap GPU blur), then dimmed.
-    // Ordinary images do honour the root's clipping.
+    // Nothing may rely on the root's clipping: on the QN85F it clipped neither
+    // the video nor ordinary images (1.0.5). Every layer is therefore sized to
+    // the hero exactly. The backdrop is cropped while decoding (ScaleToFill to a
+    // tiny buffer with the hero's aspect ratio) and carries its own corners.
     const int Width = 1040, Height = 442, VideoWidth = 786, VideoHeight = 442, VideoLeft = 127, VideoTop = 0;
-    const int BackdropHeight = Width * 9 / 16, BackdropTop = -(BackdropHeight - Height + 1) / 2;
-    const int BackdropDecodeWidth = 48, BackdropDecodeHeight = 27;
+    const int BackdropDecodeWidth = 47, BackdropDecodeHeight = 20;
+    const float HeroCornerRadius = 20;
     readonly List<ImageView> backdrops = new List<ImageView>();
     readonly View backdropLayer, videoLayer, posterLayer;
     readonly Action<string> log;
@@ -53,7 +56,7 @@ public sealed class NativeAmbient : IDisposable
         videoLayer = new View { Size2D = new Size2D(Width, Height) };
         posterLayer = new View { Size2D = new Size2D(Width, Height) };
         root.Add(backdropLayer);
-        root.Add(new View { Size2D = new Size2D(Width, Height), BackgroundColor = new Color(.02f, .03f, .06f, .45f) });
+        root.Add(new View { Size2D = new Size2D(Width, Height), BackgroundColor = new Color(.02f, .03f, .06f, .45f), CornerRadius = new Vector4(HeroCornerRadius, HeroCornerRadius, HeroCornerRadius, HeroCornerRadius) });
         root.Add(videoLayer);
         root.Add(posterLayer);
         foreach (var name in new[] { "cards", "sleep", "cinema", "space", "football", "records", "cardtower", "painting", "stargazing", "stage" })
@@ -64,8 +67,9 @@ public sealed class NativeAmbient : IDisposable
             videos.Add(movie);
             var backdrop = new ImageView
             {
-                Position2D = new Position2D(0, BackdropTop),
-                Size2D = new Size2D(Width, BackdropHeight),
+                Position2D = new Position2D(0, 0),
+                Size2D = new Size2D(Width, Height),
+                CornerRadius = new Vector4(HeroCornerRadius, HeroCornerRadius, HeroCornerRadius, HeroCornerRadius),
                 WidthResizePolicy = ResizePolicyType.Fixed,
                 HeightResizePolicy = ResizePolicyType.Fixed,
                 DesiredWidth = BackdropDecodeWidth,

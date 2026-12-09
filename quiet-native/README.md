@@ -14,21 +14,24 @@ under [Legacy Tizen 9 deployment](#legacy-tizen-9-deployment).
   directories. Samsung's Bixby Promotion files, manifest and native-image cache
   are retained.
 
-The renderer, geometry, navigation, artwork handling and ambient video come from
-the existing native Quiet adaptation. The new package keeps real app/HDMI
-discovery, locally stored favorites, independent recent selections, Oslo weather
-and optional local media. Availability is discovered on the TV; the artwork
-catalog does not make an app installed. Nuvio's background services and temporary
-probe apps are excluded from consumer app tiles.
+The Tizen 10 UI (**2.1.0 — Bento Kino**) provides a modular dark living-room
+Home screen with full-screen `1920 × 1080` ambient video (3-loop shuffled
+rotation, no DALi `ClipChildren` reliance), live HDMI and off-UI-thread app
+discovery, durable atomic preferences, cached `PageView` transitions, Oslo
+weather and frameless Apps / Quick Settings pages. Availability is discovered
+on the TV; the artwork catalog does not make an app installed. Nuvio's
+background services and temporary probe apps are excluded from consumer tiles.
 
 ### Home and startup mechanisms
 
-A native timer remains active while the UI is paused. It reads the current
-foreground value and requests Quiet's return only after two stable observations
-of the measured Samsung Home ID, separated by at least 500 ms. Immediately before
-each request it requires a fresh explicit power-on response from the TV's loopback
-API, rereads the foreground value, and applies generation, cooldown and external
-launch guards. An active streaming app or HDMI source is left on screen.
+`NativeHomeWatcher` subscribes to `vconf_notify_key_changed` on
+`memory/appfw/current_fullscreen_appid` and keeps an adaptive background timer
+(`50 ms` while paused, `750 ms` while visible). Live app → Samsung Home
+transitions confirm in `40 ms` (`200 ms` on cold/uncertain transitions), always
+requiring a fresh loopback `PowerState == "on"` response from
+`http://127.0.0.1:8001/api/v2/`, a foreground reread, and generation, cooldown
+and external-launch guards. An active streaming app or HDMI source is left on
+screen.
 
 This is foreground recovery after Samsung Home appears, rather than a successful
 change to the global native main-operation handler: that setter was denied on

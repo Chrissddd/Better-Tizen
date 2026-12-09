@@ -8,23 +8,47 @@ using System.Threading;
 using System.Threading.Tasks;
 
 // Owner-local Home re-entry. It never changes the default Home assignment or boot
-// selectors. Native UI pause stops its animation timers, not this process timer.
+// selectors. Combines instant vconf key-change notifications with an adaptive
+// background timer so returning from an active app to Quiet Home feels near-instant,
+// while always confirming fresh loopback PowerState=on before requesting focus.
 internal sealed class NativeHomeWatcher : IDisposable
 {
+    private const string ForegroundKey = "memory/appfw/current_fullscreen_appid";
     private static readonly HashSet<string> SamsungHomeIds = new HashSet<string>(StringComparer.Ordinal) { "com.samsung.tv.csfs" };
-    private static readonly HttpClient PowerClient = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMilliseconds(850), MaxResponseContentBufferSize = 65536 };
-    // Paused means another app or Samsung Home is in front, which is when a quick
-    // return matters. While Quiet itself is visible a slower poll is enough.
-    private const int PausedPollMs = 100, ResumedPollMs = 750, StableHomeMs = 200, RelaunchCooldownMs = 1500, PowerNegativeCacheMs = 500;
+    private static readonly HttpClient PowerClient = new HttpClient(new SocketsHttpHandler
+    {
+        UseProxy = false,
+        AllowAutoRedirect = false,
+        ConnectTimeout = TimeSpan.FromMilliseconds(450),
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+    })
+    {
+        Timeout = TimeSpan.FromMilliseconds(850),
+        MaxResponseContentBufferSize = 65536
+    };
+
+    // Paused means another app or Samsung Home is in front, which is when fast
+    // Home re-entry matters. While Quiet itself is visible a slow poll suffices.
+    private const int PausedPollMs = 50, ResumedPollMs = 750;
+    private const int FastStableMs = 40, StableHomeMs = 200, LiveTransitionWindowMs = 5000;
+    private const int RelaunchCooldownMs = 1000, PowerNegativeCacheMs = 300;
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void VconfNotifyCallback(IntPtr node, IntPtr userData);
+
     private readonly object gate = new object();
     private readonly string selfId, statePath;
     private readonly Timer timer;
-    private bool disposed, resumed = true, hasResumed, awaitingExternal;
-    private int busy, generation, reads, launches, reports, homeSamples;
-    private long graceUntil, lastLaunch, powerReadAt, homeSeenAt;
-    private string foreground = "", lastAction = "starting", lastError = "", expectedExternal = "", powerState = "unknown";
+    private readonly VconfNotifyCallback foregroundCallback;
+    private bool disposed, notifyRegistered, resumed = true, hasResumed, awaitingExternal;
+    private int disposedFlag, busy, generation, reads, launches, reports, homeSamples, notifyEvents;
+    private long graceUntil, lastLaunch, powerReadAt, homeSeenAt, lastActiveAt;
+    private string foreground = "", lastActiveApp = "", lastAction = "starting", lastError = "", expectedExternal = "", powerState = "unknown";
     private int lastLaunchCode = int.MinValue;
+
     [DllImport("libvconf.so.0", CallingConvention = CallingConvention.Cdecl)] private static extern IntPtr vconf_get_str(string key);
+    [DllImport("libvconf.so.0", CallingConvention = CallingConvention.Cdecl)] private static extern int vconf_notify_key_changed(string key, VconfNotifyCallback callback, IntPtr userData);
+    [DllImport("libvconf.so.0", CallingConvention = CallingConvention.Cdecl)] private static extern int vconf_ignore_key_changed(string key, VconfNotifyCallback callback);
     [DllImport("libc.so.6", CallingConvention = CallingConvention.Cdecl)] private static extern void free(IntPtr pointer);
     [DllImport("libcapi-appfw-app-control.so.0")] private static extern int app_control_create(out IntPtr app);
     [DllImport("libcapi-appfw-app-control.so.0")] private static extern int app_control_set_app_id(IntPtr app, string id);
@@ -38,8 +62,32 @@ internal sealed class NativeHomeWatcher : IDisposable
         this.selfId = selfId ?? throw new ArgumentNullException(nameof(selfId));
         statePath = privateStatePath;
         lastLaunch = Environment.TickCount64;
+        foregroundCallback = OnForegroundKeyChanged;
+        TryRegisterNotify();
         timer = new Timer(Poll, null, PausedPollMs, PausedPollMs);
     }
+
+    private void TryRegisterNotify()
+    {
+        try
+        {
+            notifyRegistered = vconf_notify_key_changed(ForegroundKey, foregroundCallback, IntPtr.Zero) == 0;
+        }
+        catch { notifyRegistered = false; }
+    }
+
+    private void OnForegroundKeyChanged(IntPtr node, IntPtr userData)
+    {
+        try
+        {
+            if (Volatile.Read(ref disposedFlag) != 0)
+                return;
+            Interlocked.Increment(ref notifyEvents);
+            ThreadPool.QueueUserWorkItem(_ => Poll(null));
+        }
+        catch { /* Never let a managed exception cross a native callback. */ }
+    }
+
     public object Snapshot()
     {
         lock (gate)
@@ -47,23 +95,27 @@ internal sealed class NativeHomeWatcher : IDisposable
             {
                 self_id = selfId,
                 foreground,
+                last_active_app = lastActiveApp,
                 last_action = lastAction,
                 last_error = lastError,
                 generation,
                 reads,
                 launches,
                 last_launch_code = lastLaunchCode,
+                notify_registered = notifyRegistered,
+                notify_events = Volatile.Read(ref notifyEvents),
                 expected_external = expectedExternal,
                 external_grace_remaining_ms = Math.Max(0, graceUntil - Environment.TickCount64),
                 resumed,
                 has_resumed = hasResumed,
                 power_state = powerState,
-                power_gate = "fresh loopback on immediately before launch; two Home samples at least " + StableHomeMs + "ms apart",
+                power_gate = "fresh loopback on immediately before launch; " + FastStableMs + "ms live-app transition / " + StableHomeMs + "ms cold stability",
                 home_samples = homeSamples,
                 home_observed_ms = homeSeenAt == 0 ? 0 : Math.Max(0, Environment.TickCount64 - homeSeenAt),
                 disposed
             };
     }
+
     public void BeforeExternalLaunch(string applicationId)
     {
         lock (gate)
@@ -78,6 +130,7 @@ internal sealed class NativeHomeWatcher : IDisposable
         }
         Publish();
     }
+
     public void ExternalLaunchCompleted(string applicationId, bool success)
     {
         lock (gate)
@@ -95,6 +148,7 @@ internal sealed class NativeHomeWatcher : IDisposable
         }
         Publish();
     }
+
     public void Lifecycle(bool isResumed)
     {
         lock (gate)
@@ -103,14 +157,15 @@ internal sealed class NativeHomeWatcher : IDisposable
                 return;
             resumed = isResumed;
             if (isResumed)
-                hasResumed = true;
-            generation++;
-            if (isResumed)
             {
+                hasResumed = true;
                 awaitingExternal = false;
                 expectedExternal = "";
                 graceUntil = 0;
+                lastActiveApp = selfId;
+                lastActiveAt = Environment.TickCount64;
             }
+            generation++;
             lastAction = isResumed ? "ui_resumed" : "ui_paused";
         }
         try
@@ -121,9 +176,10 @@ internal sealed class NativeHomeWatcher : IDisposable
         catch (ObjectDisposedException) { }
         Publish();
     }
+
     private static string ReadForeground()
     {
-        IntPtr pointer = vconf_get_str("memory/appfw/current_fullscreen_appid");
+        IntPtr pointer = vconf_get_str(ForegroundKey);
         if (pointer == IntPtr.Zero)
             throw new InvalidOperationException("Foreground vconf value unavailable.");
         try
@@ -132,6 +188,7 @@ internal sealed class NativeHomeWatcher : IDisposable
         }
         finally { free(pointer); }
     }
+
     private async Task<bool> PowerIsOn()
     {
         // Only negative results are cached. An earlier on result cannot authorize
@@ -144,7 +201,7 @@ internal sealed class NativeHomeWatcher : IDisposable
         string value = "unknown";
         try
         {
-            string json = await PowerClient.GetStringAsync("http://127.0.0.1:8001/api/v2/");
+            string json = await PowerClient.GetStringAsync("http://127.0.0.1:8001/api/v2/").ConfigureAwait(false);
             using (var document = JsonDocument.Parse(json))
             {
                 JsonElement device, state;
@@ -160,6 +217,7 @@ internal sealed class NativeHomeWatcher : IDisposable
         }
         return value == "on";
     }
+
     private async void Poll(object ignored)
     {
         if (Interlocked.Exchange(ref busy, 1) != 0)
@@ -171,12 +229,30 @@ internal sealed class NativeHomeWatcher : IDisposable
             {
                 current = ReadForeground();
             }
-            catch (Exception error) { bool errorChanged; lock (gate) { if (disposed) return; reads++; string message = error.GetType().Name + ": " + error.Message; errorChanged = lastError != message || lastAction != "foreground_read_failed"; lastError = message; lastAction = "foreground_read_failed"; homeSamples = 0; homeSeenAt = 0; } if (errorChanged) Publish(); return; }
+            catch (Exception error)
+            {
+                bool errorChanged;
+                lock (gate)
+                {
+                    if (disposed)
+                        return;
+                    reads++;
+                    string message = error.GetType().Name + ": " + error.Message;
+                    errorChanged = lastError != message || lastAction != "foreground_read_failed";
+                    lastError = message;
+                    lastAction = "foreground_read_failed";
+                    homeSamples = 0;
+                    homeSeenAt = 0;
+                }
+                if (errorChanged)
+                    Publish();
+                return;
+            }
             bool changed;
             int observedGeneration = 0;
-            // File and diagnostics output happens after the lock is released so
-            // the UI thread's lifecycle callbacks never wait on storage.
             bool publishAndStop = false;
+            bool scheduleFastRecheck = false;
+            long now = Environment.TickCount64;
             lock (gate)
             {
                 if (disposed)
@@ -194,6 +270,11 @@ internal sealed class NativeHomeWatcher : IDisposable
                 {
                     homeSamples = 0;
                     homeSeenAt = 0;
+                    if (current.Length > 0)
+                    {
+                        lastActiveApp = current;
+                        lastActiveAt = now;
+                    }
                     if (current.Length > 0 && current != selfId && awaitingExternal)
                     {
                         awaitingExternal = false;
@@ -203,7 +284,7 @@ internal sealed class NativeHomeWatcher : IDisposable
                         lastAction = "external_foreground_observed";
                         changed = true;
                     }
-                    if (current == selfId && awaitingExternal && Environment.TickCount64 >= graceUntil)
+                    if (current == selfId && awaitingExternal && now >= graceUntil)
                     {
                         awaitingExternal = false;
                         expectedExternal = "";
@@ -217,20 +298,27 @@ internal sealed class NativeHomeWatcher : IDisposable
                 else
                 {
                     if (homeSamples == 0)
-                        homeSeenAt = Environment.TickCount64;
+                        homeSeenAt = now;
                     homeSamples++;
-                    if (homeSamples < 2 || Environment.TickCount64 - homeSeenAt < StableHomeMs)
+                    bool liveTransition = hasResumed && !string.IsNullOrEmpty(lastActiveApp) && lastActiveApp != selfId && now - lastActiveAt < LiveTransitionWindowMs;
+                    int requiredStableMs = liveTransition ? FastStableMs : StableHomeMs;
+                    if (homeSamples < 2 || now - homeSeenAt < requiredStableMs)
                     {
-                        lastAction = "home_waiting_for_stable_foreground";
+                        lastAction = liveTransition ? "home_fast_confirming" : "home_waiting_for_stable_foreground";
+                        scheduleFastRecheck = liveTransition && homeSamples == 1;
                         publishAndStop = true;
                     }
-                    else if (!hasResumed || awaitingExternal && Environment.TickCount64 < graceUntil)
+                    else if (!hasResumed || awaitingExternal && now < graceUntil)
                         return;
-                    else if (Environment.TickCount64 - lastLaunch < RelaunchCooldownMs)
+                    else if (now - lastLaunch < RelaunchCooldownMs)
                         return;
                     else
                         observedGeneration = generation;
                 }
+            }
+            if (scheduleFastRecheck)
+            {
+                try { timer.Change(FastStableMs, PausedPollMs); } catch (ObjectDisposedException) { }
             }
             if (publishAndStop)
             {
@@ -239,8 +327,8 @@ internal sealed class NativeHomeWatcher : IDisposable
                 return;
             }
             // A stale CSFS foreground value in standby must never wake the television.
-            // The power read is still taken fresh, after Home has been stable.
-            if (!await PowerIsOn())
+            // The power read is always taken fresh right before requesting focus.
+            if (!await PowerIsOn().ConfigureAwait(false))
             {
                 lock (gate)
                 {
@@ -253,11 +341,12 @@ internal sealed class NativeHomeWatcher : IDisposable
             string fresh = ReadForeground();
             lock (gate)
             {
-                if (disposed || generation != observedGeneration || fresh != current || !SamsungHomeIds.Contains(fresh) || awaitingExternal && Environment.TickCount64 < graceUntil)
+                long afterPower = Environment.TickCount64;
+                if (disposed || generation != observedGeneration || fresh != current || !SamsungHomeIds.Contains(fresh) || awaitingExternal && afterPower < graceUntil)
                     return;
-                if (Environment.TickCount64 - lastLaunch < RelaunchCooldownMs)
+                if (afterPower - lastLaunch < RelaunchCooldownMs)
                     return;
-                lastLaunch = Environment.TickCount64;
+                lastLaunch = afterPower;
                 awaitingExternal = false;
                 expectedExternal = "";
                 graceUntil = 0;
@@ -270,9 +359,21 @@ internal sealed class NativeHomeWatcher : IDisposable
             }
             Publish();
         }
-        catch (Exception error) { lock (gate) { if (!disposed) { lastError = error.GetType().Name + ": " + error.Message; lastAction = "watcher_error"; } } Publish(); }
+        catch (Exception error)
+        {
+            lock (gate)
+            {
+                if (!disposed)
+                {
+                    lastError = error.GetType().Name + ": " + error.Message;
+                    lastAction = "watcher_error";
+                }
+            }
+            Publish();
+        }
         finally { Volatile.Write(ref busy, 0); }
     }
+
     private int LaunchSelf()
     {
         IntPtr handle;
@@ -292,6 +393,7 @@ internal sealed class NativeHomeWatcher : IDisposable
         }
         finally { app_control_destroy(handle); }
     }
+
     private void Publish()
     {
         object state = Snapshot();
@@ -305,15 +407,24 @@ internal sealed class NativeHomeWatcher : IDisposable
         if (Interlocked.Increment(ref reports) <= 24)
             _ = NativeDiagnostics.SendAsync("watcher", JsonSerializer.Serialize(state));
     }
+
     public void Dispose()
     {
+        bool shouldIgnore = false;
         lock (gate)
         {
             if (disposed)
                 return;
             disposed = true;
+            Volatile.Write(ref disposedFlag, 1);
+            shouldIgnore = notifyRegistered;
+            notifyRegistered = false;
             generation++;
             lastAction = "stopped";
+        }
+        if (shouldIgnore)
+        {
+            try { vconf_ignore_key_changed(ForegroundKey, foregroundCallback); } catch { }
         }
         timer.Dispose();
     }

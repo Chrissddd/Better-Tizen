@@ -105,6 +105,18 @@ startup setup. It also needs a valid local diagnostic callback configuration
 
 Version **2.1.0 (Bento Kino)** is a ground-up dark modular living-room design in Norwegian:
 
+![Quiet Home 2.1.0 Bento Kino Home preview](../../docs/screenshots/bento-home.png)
+
+| Apps (`Apper`) | Quick Settings (`Innstillinger`) |
+| --- | --- |
+| ![Quiet Home 2.1.0 Apps 5x3 grid](../../docs/screenshots/bento-apps.png) | ![Quiet Home 2.1.0 Quick Settings 4x2 tiles](../../docs/screenshots/bento-settings.png) |
+
+| Rotating Snoopy backdrop | Default build without local media |
+| --- | --- |
+| ![Bento Kino Stargazing backdrop](../../docs/screenshots/bento-home-stargazing.png) | ![Bento Kino twilight glow fallback](../../docs/screenshots/bento-home-fallback.png) |
+
+> *1920 × 1080 UI previews rendered from the 2.1.0 Bento Kino layout and design tokens.*
+
 - **Home (`Hjem`)**:
   - Full-screen `1920 × 1080` Snoopy ambient video canvas (exact 16:9, zero
     reliance on DALi `ClipChildren`) with a seamless radial top-left vignette

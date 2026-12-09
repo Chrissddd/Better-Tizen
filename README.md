@@ -4,19 +4,37 @@ A standalone native **.NET 8 / Tizen.NUI** Home launcher for Samsung Tizen 10 TV
 
 It runs as a normal signed user application in [`quiet-native/tizen10/`](quiet-native/tizen10/) with its own package resources and durable local preferences, leaving Samsung's system packages and Bixby Promotion untouched.
 
+![Quiet Home 2.1.0 Bento Kino home screen with Snoopy backdrop, clock and Oslo weather, top-right status pills, HDMI inputs, favorite apps mosaic, All Apps and Quick Controls](docs/screenshots/bento-home.png)
+
+> *1920 × 1080 UI previews rendered directly from the 2.1.0 Bento Kino layout, geometry and design tokens. Local Snoopy ambient artwork and installed app logos are shown for illustration; public builds without `--media-dir` use the twilight glow fallback shown below.*
+
 ## Design (2.1.0 — Bento Kino)
 
 The interface is built from scratch in Norwegian for a calm 10-foot living-room experience without corner brand wordmarks or boxed top toolbars:
 
 - **Home (`Hjem`)**:
   - Full-screen `1920 × 1080` ambient Snoopy video canvas (exact 16:9, zero reliance on DALi `ClipChildren`) with seamless radial/linear scrims; falls back to a deep twilight gradient with a subtle brand-tinted glow when packaged without local media.
-  - Large living-room clock, date and cached Oslo weather top-left; interactive live **Volum**, **Lys** and **Innstillinger** shortcut pills top-right.
+  - Large living-room clock (`104 px`), date and cached Oslo weather top-left; interactive live **Volum**, **Lys** and **Innstillinger** shortcut pills top-right.
   - **3-zone Bento stage** at the bottom — all reachable with predictable 2D D-pad navigation:
     - **Left**: Two wide HDMI source cards (e.g. Apple TV, PlayStation 5) with live connection indicators and device artwork.
     - **Center**: 3 × 2 favorite apps mosaic (pin, unpin or reorder with **Hold OK**).
     - **Right**: **Alle apper** (with a dynamic 4-app mini preview of additional installed apps) and **Hurtigkontroller** (showing live Volume, Brightness, Game Mode and a live volume bar).
 - **Apps (`Apper`)**: Frameless Google TV-style top navigation (`Hjem / Apper / Innstillinger`), 5 × 3 grid of 16:9 app cards with page indicator pills and outer white focus rings.
 - **Quick Settings (`Innstillinger`)**: 4 × 2 dark architectural glass tiles for Volume and Brightness (live level bars), Game Mode, Sleep Timer and Mute (live status indicators), Bluetooth controllers, Network and Samsung Advanced Settings.
+
+### Ambient rotation & media-free fallback
+
+| Rotating Snoopy backdrop (Stargazing) | Default build without local media (PS5 focus glow) |
+| --- | --- |
+| ![Bento Kino with Snoopy Stargazing backdrop and Apple TV focused](docs/screenshots/bento-home-stargazing.png) | ![Bento Kino default twilight fallback with PlayStation 5 brand-tinted radial glow](docs/screenshots/bento-home-fallback.png) |
+
+### Apps (`Apper`)
+
+![Quiet Home 2.1.0 Apps 5x3 grid with frameless top tabs and Viaplay focused](docs/screenshots/bento-apps.png)
+
+### Quick Settings (`Innstillinger`)
+
+![Quiet Home 2.1.0 Quick Settings 4x2 glass tiles with live volume and brightness bars](docs/screenshots/bento-settings.png)
 
 ## Performance & Home return
 

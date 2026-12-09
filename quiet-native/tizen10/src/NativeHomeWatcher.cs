@@ -13,6 +13,9 @@ internal sealed class NativeHomeWatcher : IDisposable
 {
     private static readonly HashSet<string> SamsungHomeIds = new HashSet<string>(StringComparer.Ordinal) { "com.samsung.tv.csfs" };
     private static readonly HttpClient PowerClient = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMilliseconds(850), MaxResponseContentBufferSize = 65536 };
+    // Paused means another app or Samsung Home is in front, which is when a quick
+    // return matters. While Quiet itself is visible a slower poll is enough.
+    private const int PausedPollMs = 100, ResumedPollMs = 750, StableHomeMs = 200, RelaunchCooldownMs = 1500, PowerNegativeCacheMs = 500;
     private readonly object gate = new object();
     private readonly string selfId, statePath;
     private readonly Timer timer;
@@ -35,7 +38,7 @@ internal sealed class NativeHomeWatcher : IDisposable
         this.selfId = selfId ?? throw new ArgumentNullException(nameof(selfId));
         statePath = privateStatePath;
         lastLaunch = Environment.TickCount64;
-        timer = new Timer(Poll, null, 500, 500);
+        timer = new Timer(Poll, null, PausedPollMs, PausedPollMs);
     }
     public object Snapshot()
     {
@@ -55,7 +58,7 @@ internal sealed class NativeHomeWatcher : IDisposable
                 resumed,
                 has_resumed = hasResumed,
                 power_state = powerState,
-                power_gate = "fresh loopback on immediately before launch; two Home samples at least 500ms apart",
+                power_gate = "fresh loopback on immediately before launch; two Home samples at least " + StableHomeMs + "ms apart",
                 home_samples = homeSamples,
                 home_observed_ms = homeSeenAt == 0 ? 0 : Math.Max(0, Environment.TickCount64 - homeSeenAt),
                 disposed
@@ -110,6 +113,12 @@ internal sealed class NativeHomeWatcher : IDisposable
             }
             lastAction = isResumed ? "ui_resumed" : "ui_paused";
         }
+        try
+        {
+            int interval = isResumed ? ResumedPollMs : PausedPollMs;
+            timer.Change(isResumed ? interval : 0, interval);
+        }
+        catch (ObjectDisposedException) { }
         Publish();
     }
     private static string ReadForeground()
@@ -129,7 +138,7 @@ internal sealed class NativeHomeWatcher : IDisposable
         // a new launch after the television has entered standby.
         lock (gate)
         {
-            if (powerState != "on" && Environment.TickCount64 - powerReadAt < 1000)
+            if (powerState != "on" && Environment.TickCount64 - powerReadAt < PowerNegativeCacheMs)
                 return false;
         }
         string value = "unknown";
@@ -210,14 +219,14 @@ internal sealed class NativeHomeWatcher : IDisposable
                     if (homeSamples == 0)
                         homeSeenAt = Environment.TickCount64;
                     homeSamples++;
-                    if (homeSamples < 2 || Environment.TickCount64 - homeSeenAt < 500)
+                    if (homeSamples < 2 || Environment.TickCount64 - homeSeenAt < StableHomeMs)
                     {
                         lastAction = "home_waiting_for_stable_foreground";
                         publishAndStop = true;
                     }
                     else if (!hasResumed || awaitingExternal && Environment.TickCount64 < graceUntil)
                         return;
-                    else if (Environment.TickCount64 - lastLaunch < 2000)
+                    else if (Environment.TickCount64 - lastLaunch < RelaunchCooldownMs)
                         return;
                     else
                         observedGeneration = generation;
@@ -230,6 +239,7 @@ internal sealed class NativeHomeWatcher : IDisposable
                 return;
             }
             // A stale CSFS foreground value in standby must never wake the television.
+            // The power read is still taken fresh, after Home has been stable.
             if (!await PowerIsOn())
             {
                 lock (gate)
@@ -245,7 +255,7 @@ internal sealed class NativeHomeWatcher : IDisposable
             {
                 if (disposed || generation != observedGeneration || fresh != current || !SamsungHomeIds.Contains(fresh) || awaitingExternal && Environment.TickCount64 < graceUntil)
                     return;
-                if (Environment.TickCount64 - lastLaunch < 2000)
+                if (Environment.TickCount64 - lastLaunch < RelaunchCooldownMs)
                     return;
                 lastLaunch = Environment.TickCount64;
                 awaitingExternal = false;

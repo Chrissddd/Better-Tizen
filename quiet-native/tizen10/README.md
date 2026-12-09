@@ -1,7 +1,7 @@
 # Quiet Home for Tizen 10
 
 The standalone .NET/NUI port installs as **`org.bettertizen.home`**, version
-**1.1.1** (cinema design). It keeps its resources and preferences inside its own application
+**2.0.0** (Stuekino design). It keeps its resources and preferences inside its own application
 directories. It does not replace Bixby Promotion or write Samsung's main-operation
 default-app assignment.
 
@@ -101,12 +101,63 @@ startup setup. It also needs a valid local diagnostic callback configuration
 `src/NativeDiagnostics.cs`. Capture options are `capturePages` and
 `captureHomeOnly`. No device-specific configuration is imported automatically.
 
+## Design
+
+Version **2.0.0** is a ground-up dark living-room redesign in Norwegian:
+
+- **Home (`Hjem`)**: Full-screen `1920 × 1080` Snoopy ambient video with
+  three directional scrims (no reliance on DALi `ClipChildren`), whisper-quiet
+  top wordmark, centred floating pill navigation (`Hjem / Apper / Innstillinger`),
+  clock + compact date/weather, editorial greeting (`Velkommen hjem`), and a
+  cross-fading focus spotlight strip showing live HDMI status and the `OK`
+  action for the focused tile. Below sits one unified, horizontally scrolling
+  **Favoritter** row (HDMI inputs + favourite apps, ending with **Alle apper**).
+  When packaged without local ambient media, Home falls back to a deep twilight
+  gradient with a subtle brand-tinted glow.
+- **Apps (`Apper`)**: A 5 × 3 grid of 16:9 cards with app titles underneath and
+  page indicator pills, paged with Up/Down.
+- **Settings (`Innstillinger`)**: Eight dark architectural glass tiles; Volume
+  and Brightness include live level bars, and Game Mode, Sleep Timer and Sound
+  show live status dots.
+- **Focus & navigation**: Outer white focus ring with a small breathing gap,
+  subtle scale and lift eased over 170 ms (`EaseOutSine`). Up from the first
+  row reaches the centred pill navigation; Back returns Home (or switches to
+  the last input from Home). Hold OK on an input or app to add, remove or
+  reorder favourites.
+
+Ambient clips start on a random clip, loop three times and then advance in a
+shuffled order that never repeats the clip just played. If playback position
+cannot be observed, clips fall back to a 90-second rotation cap.
+
+## Rendering and navigation
+
+Pages (`Home`, `Apps` pages and `Settings`) are built once and kept cached on
+the scene hidden at zero opacity. Switching tabs or returning Home toggles
+visibility with a 150 ms crossfade instead of tearing down and recreating views
+or re-decoding artwork. `Apps` and `Settings` are prebuilt while idle after
+startup, and pages invalidated by new data are rebuilt while Quiet is paused so
+Home returns immediately. Installed-app enumeration runs off the UI thread via
+`RefreshAsync()`, focus updates restyle only the outgoing and incoming cards,
+high-frequency state-file writes are coalesced (300 ms), preferences are saved
+atomically with `Flush(true)` and corrupt-file quarantine, and repeated arrow
+keys are accepted every 50 ms.
+
 ## Home and startup behavior
 
 The owner-local Home watcher observes the foreground application, waits for a
 stable Samsung Home state, confirms current power-on state and requests its own
 UI. External app/input launch grace periods prevent it from interrupting those
 transitions. It does not rewrite Samsung's main-operation default handler.
+
+The watcher polls every 100 ms while paused (another app or Samsung Home in
+front) and every 750 ms while Quiet is visible, treats Home as stable after two
+samples at least 200 ms apart, and still takes a fresh loopback power read
+immediately before requesting Home re-entry. Samsung Home can still appear
+briefly before Quiet takes focus.
+
+Version 2.0.0 has been compiled against TizenFX API13 sources and verified with
+the offline build, data and startup test suites; live TV timings and screenshots
+have not yet been captured for 2.0.0.
 
 Explicit startup configuration changes only `db/appfw/home_appid` and
 `db/appfw/startup_appid`, targeting its own installed app. It requires the
@@ -124,7 +175,7 @@ After reviewing the package and preparing your own Developer Mode connection,
 standard SDK deployment is:
 
 ```sh
-tizen install -s TV_IP:26101 -n org.bettertizen.home-1.1.1.tpk -- quiet-native/tizen10/.local/packages-out
+tizen install -s TV_IP:26101 -n org.bettertizen.home-2.0.0.tpk -- quiet-native/tizen10/.local/packages-out
 tizen run -s TV_IP:26101 -p org.bettertizen.home
 ```
 

@@ -61,6 +61,12 @@ public static class DataTests
    Check(empty.LastError.StartsWith("Preferences:")&&!File.Exists(corruptState),"Treat a null preferences document as unreadable");
    Check(NativeData.FormatTemperature(-0.3)=="0"&&NativeData.FormatTemperature(-0.0)=="0"&&NativeData.FormatTemperature(0.4)=="0","Never show negative zero degrees");
    Check(NativeData.FormatTemperature(-0.5)=="-1"&&NativeData.FormatTemperature(2.5)=="3"&&NativeData.FormatTemperature(-7.6)=="-8","Round temperatures half away from zero");
+   // Off-device the native discovery libraries are absent: a background refresh
+   // must fail closed, keep the known inventory and not request a page rebuild.
+   int knownApps=restored.Apps.Count;var recentBefore=restored.RecentKeys.ToList();
+   bool changed=restored.RefreshAsync().GetAwaiter().GetResult();
+   Check(!changed&&restored.Apps.Count==knownApps&&restored.RecentKeys.SequenceEqual(recentBefore),"Failed background refresh keeps inventory and reports no change");
+   Check(restored.LastError.Contains("Apps:"),"Failed background refresh records an app discovery error");
    Console.WriteLine("PASS "+checks+" native data checks");return 0;
   }finally{Directory.Delete(root,true);}
  }

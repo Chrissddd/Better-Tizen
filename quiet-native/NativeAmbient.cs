@@ -10,25 +10,24 @@ using Path = System.IO.Path;
 // A single composited decoder sits behind a matching, preloaded Snoopy still.
 // The still is only uncovered after the native player's position advances.
 // Do not replace DALi's decoded-frame callback: it owns texture presentation.
+// Each clip loops three times, then rotates to the next clip in a shuffled order.
 public sealed class NativeAmbient : IDisposable
 {
-    // The movie must stay inside the hero: the TV's hardware video plane ignores
-    // DALi clipping, so a larger VideoView spills over the tabs and captions
-    // (seen on the QN85F with 1.0.4). Keep the 16:9 movie and its still at full
-    // hero height, centred, and fill the sides with an "ambient" backdrop: the
-    // same still decoded tiny and scaled up (a cheap GPU blur), then dimmed.
-    // Nothing may rely on the root's clipping: on the QN85F it clipped neither
-    // the video nor ordinary images (1.0.5). Every layer is therefore sized to
-    // the hero exactly. The backdrop is cropped while decoding (ScaleToFill to a
-    // tiny buffer with the hero's aspect ratio) and carries its own corners.
-    // At 16:9 (the full-screen home background) the movie fills the area and no
-    // backdrop is created.
+    // The movie must stay inside its bounds: the TV's hardware video plane ignores
+    // DALi clipping, so an oversized VideoView spills over the UI (seen on QN85F).
+    // At 16:9 (the full-screen 1920x1080 home wallpaper) the movie fills the exact
+    // frame and no letterbox backdrop is created.
+    const int LoopsPerClip = 3;
+    // Upper bounds when a loop cannot be observed (position API missing).
+    const long MaxClipMs = 10 * 60 * 1000, BlindClipMs = 90 * 1000;
     readonly int Width, Height, VideoWidth, VideoHeight, VideoLeft, VideoTop;
     readonly int BackdropDecodeWidth, BackdropDecodeHeight;
     readonly float HeroCornerRadius;
     readonly List<ImageView> backdrops = new List<ImageView>();
     readonly View backdropLayer, videoLayer, posterLayer;
     readonly Action<string> log;
+    readonly Random random = new Random();
+    readonly List<int> order = new List<int>();
     readonly List<string> videos = new List<string>();
     readonly List<ImageView> posters = new List<ImageView>();
     readonly View root;
@@ -37,8 +36,9 @@ public sealed class NativeAmbient : IDisposable
     View parent;
     VideoView video;
     int current = -1, requested = -1, shownPoster = -1;
-    bool active, disposed, uncovered, finished, nativeUnavailable;
-    long clipStarted;
+    int loops, lastPosition;
+    long lastLoopAt, clipStarted;
+    bool active, disposed, uncovered, finished, finishedPending, nativeUnavailable;
 
     [DllImport("libcapi-media-player.so.0", CallingConvention = CallingConvention.Cdecl)]
     static extern int player_get_play_position(IntPtr player, out int milliseconds);
@@ -65,14 +65,16 @@ public sealed class NativeAmbient : IDisposable
         BackdropDecodeWidth = 48;
         BackdropDecodeHeight = Math.Max(1, (int)Math.Round(48.0 * height / width));
         bool letterboxed = VideoLeft > 0 || VideoTop > 0;
+        int posterDecodeWidth = Math.Min(VideoWidth, 1280);
+        int posterDecodeHeight = Math.Min(VideoHeight, 720);
         root = new View
         {
             Size2D = new Size2D(Width, Height),
-            BackgroundColor = new Color(.035f, .055f, .095f, 1),
+            BackgroundColor = new Color(.027f, .035f, .059f, 1),
             ClippingMode = ClippingModeType.ClipChildren,
             CornerRadius = new Vector4(HeroCornerRadius, HeroCornerRadius, HeroCornerRadius, HeroCornerRadius)
         };
-        // Bottom to top: blurred backdrop, dimming, movie, matching still.
+        // Bottom to top: optional blurred backdrop, dimming, movie, matching still.
         backdropLayer = new View { Size2D = new Size2D(Width, Height) };
         videoLayer = new View { Size2D = new Size2D(Width, Height) };
         posterLayer = new View { Size2D = new Size2D(Width, Height) };
@@ -89,23 +91,23 @@ public sealed class NativeAmbient : IDisposable
             videos.Add(movie);
             if (letterboxed)
             {
-            var backdrop = new ImageView
-            {
-                Position2D = new Position2D(0, 0),
-                Size2D = new Size2D(Width, Height),
-                CornerRadius = new Vector4(HeroCornerRadius, HeroCornerRadius, HeroCornerRadius, HeroCornerRadius),
-                WidthResizePolicy = ResizePolicyType.Fixed,
-                HeightResizePolicy = ResizePolicyType.Fixed,
-                DesiredWidth = BackdropDecodeWidth,
-                DesiredHeight = BackdropDecodeHeight,
-                FittingMode = FittingModeType.ScaleToFill,
-                SamplingMode = SamplingModeType.Box,
-                ReleasePolicy = ReleasePolicyType.Never,
-                Opacity = 0
-            };
-            backdropLayer.Add(backdrop);
-            backdrop.ResourceUrl = still;
-            backdrops.Add(backdrop);
+                var backdrop = new ImageView
+                {
+                    Position2D = new Position2D(0, 0),
+                    Size2D = new Size2D(Width, Height),
+                    CornerRadius = new Vector4(HeroCornerRadius, HeroCornerRadius, HeroCornerRadius, HeroCornerRadius),
+                    WidthResizePolicy = ResizePolicyType.Fixed,
+                    HeightResizePolicy = ResizePolicyType.Fixed,
+                    DesiredWidth = BackdropDecodeWidth,
+                    DesiredHeight = BackdropDecodeHeight,
+                    FittingMode = FittingModeType.ScaleToFill,
+                    SamplingMode = SamplingModeType.Box,
+                    ReleasePolicy = ReleasePolicyType.Never,
+                    Opacity = 0
+                };
+                backdropLayer.Add(backdrop);
+                backdrop.ResourceUrl = still;
+                backdrops.Add(backdrop);
             }
             var poster = new ImageView
             {
@@ -113,8 +115,8 @@ public sealed class NativeAmbient : IDisposable
                 Size2D = new Size2D(VideoWidth, VideoHeight),
                 WidthResizePolicy = ResizePolicyType.Fixed,
                 HeightResizePolicy = ResizePolicyType.Fixed,
-                DesiredWidth = VideoWidth,
-                DesiredHeight = VideoHeight,
+                DesiredWidth = posterDecodeWidth,
+                DesiredHeight = posterDecodeHeight,
                 FittingMode = FittingModeType.ShrinkToFit,
                 ReleasePolicy = ReleasePolicyType.Never,
                 Opacity = 0
@@ -125,8 +127,32 @@ public sealed class NativeAmbient : IDisposable
         }
         timer = new Tizen.NUI.Timer(100);
         timer.Tick += (sender, args) => Tick();
-        if (posters.Count > 0) { ShowPoster(0); }
+        if (posters.Count > 0)
+        {
+            current = random.Next(posters.Count);
+            ShowPoster(current);
+        }
         Write("ambient ready: " + videos.Count + " local variants");
+    }
+
+    public bool HasMedia => videos.Count > 0;
+
+    // Shuffled rotation that never repeats the clip that just played.
+    int NextClip()
+    {
+        if (videos.Count <= 1) { return 0; }
+        if (order.Count == 0)
+        {
+            for (var i = 0; i < videos.Count; i++) { if (i != current) { order.Add(i); } }
+            for (var i = order.Count - 1; i > 0; i--)
+            {
+                var j = random.Next(i + 1);
+                (order[i], order[j]) = (order[j], order[i]);
+            }
+        }
+        var next = order[0];
+        order.RemoveAt(0);
+        return next;
     }
 
     public void Attach(View hero)
@@ -162,7 +188,7 @@ public sealed class NativeAmbient : IDisposable
     {
         if (videos.Count == 0 || parent == null) { return; }
         if (!clock.IsRunning) { clock.Start(); }
-        if (video == null && requested < 0) { Request(current < 0 ? 0 : current); }
+        if (video == null && requested < 0) { Request(current < 0 ? random.Next(videos.Count) : current); }
         timer.Start();
     }
 
@@ -175,6 +201,10 @@ public sealed class NativeAmbient : IDisposable
         if (shownPoster >= 0) { posters[shownPoster].Opacity = 1; }
         uncovered = false;
         finished = false;
+        finishedPending = false;
+        loops = 0;
+        lastPosition = 0;
+        lastLoopAt = 0;
         clipStarted = clock.ElapsedMilliseconds;
     }
 
@@ -184,7 +214,13 @@ public sealed class NativeAmbient : IDisposable
         if (index < 0 || posters[index].LoadingStatus != ImageView.LoadingStatusType.Ready) { return; }
         ShowPoster(index);
         ReleaseVideo();
-        current = index; requested = -1;
+        current = index;
+        requested = -1;
+        loops = 0;
+        lastPosition = 0;
+        lastLoopAt = 0;
+        finished = false;
+        finishedPending = false;
         if (!active || parent == null) { return; }
         try
         {
@@ -223,7 +259,7 @@ public sealed class NativeAmbient : IDisposable
             {
                 BeginRequested();
                 // A bad still is skipped without uncovering an empty decoder.
-                if (requested >= 0 && clock.ElapsedMilliseconds - clipStarted > 8000) { Request(requested + 1); }
+                if (requested >= 0 && clock.ElapsedMilliseconds - clipStarted > 8000) { Request(NextClip()); }
                 return true;
             }
             var elapsed = clock.ElapsedMilliseconds - clipStarted;
@@ -238,22 +274,55 @@ public sealed class NativeAmbient : IDisposable
                 Write("ambient still retained: native playback did not confirm readiness");
                 ReleaseVideo();
             }
-            if (finished || elapsed >= 45000) { Request(current + 1); }
+            CountLoops(elapsed);
+            bool observable = !nativeUnavailable;
+            if (loops >= LoopsPerClip || elapsed >= (observable ? MaxClipMs : BlindClipMs) || finished && !observable)
+            {
+                Write("ambient rotating after " + loops + " loops");
+                Request(NextClip());
+            }
         }
         catch (Exception error) { Write("ambient fallback: " + error.GetType().Name); ReleaseVideo(); }
         return true;
     }
 
-    bool PositionAdvanced()
+    // A loop is a jump back in playback position, or a Finished event; the two
+    // are merged when they arrive within a second of each other.
+    void CountLoops(long elapsed)
     {
+        if (video == null || !uncovered) { return; }
+        bool wrapped = false;
+        if (TryPosition(out var position))
+        {
+            wrapped = lastPosition > 1000 && position + 500 < lastPosition;
+            lastPosition = position;
+        }
+        if (finishedPending)
+        {
+            finishedPending = false;
+            wrapped = true;
+            // If the decoder stopped instead of looping, start the clip again.
+            try { video.Play(); } catch (Exception) { }
+        }
+        if (wrapped && elapsed - lastLoopAt > 1000)
+        {
+            loops++;
+            lastLoopAt = elapsed;
+        }
+    }
+
+    bool PositionAdvanced() => TryPosition(out var position) && position >= 150;
+
+    bool TryPosition(out int position)
+    {
+        position = 0;
         if (nativeUnavailable || video == null) { return false; }
         try
         {
             using (var handle = video.NativeHandle)
             {
                 if (handle == null || handle.IsInvalid) { return false; }
-                int position;
-                return player_get_play_position(handle.DangerousGetHandle(), out position) == 0 && position >= 150;
+                return player_get_play_position(handle.DangerousGetHandle(), out position) == 0;
             }
         }
         catch (DllNotFoundException) { nativeUnavailable = true; Write("ambient native position API unavailable; still fallback kept"); }
@@ -270,14 +339,19 @@ public sealed class NativeAmbient : IDisposable
         shownPoster = index;
     }
 
-    void OnFinished(object sender, VideoView.FinishedEventArgs args) { finished = true; }
+    void OnFinished(object sender, VideoView.FinishedEventArgs args)
+    {
+        finished = true;
+        finishedPending = true;
+    }
 
     void ReleaseVideo()
     {
         if (shownPoster >= 0) { posters[shownPoster].Opacity = 1; }
         uncovered = false;
         if (video == null) { return; }
-        var previous = video; video = null;
+        var previous = video;
+        video = null;
         previous.Finished -= OnFinished;
         try { previous.Stop(); } catch (Exception) { }
         videoLayer.Remove(previous);

@@ -18,7 +18,7 @@ The previous Tizen 9 / .NET 6 deployment replaced Bixby Promotion's assembly. An
 
 ## Screenshots
 
-The Home image shows the standalone Tizen 10 app, captured directly from the tested Samsung TV on 14 November 2026.
+The Home image shows the standalone Tizen 10 app (1.0.2 light design), captured directly from the tested Samsung TV on 14 November 2026. Version **2.0.0** replaces this layout with a dark full-screen Norwegian living-room design (see the [Tizen 10 design notes](quiet-native/tizen10/README.md#design)); new live TV captures have not been taken yet.
 
 ![Quiet Home with Snoopy, connected Apple TV and PlayStation 5, favorites and Oslo weather](docs/screenshots/home.png)
 
@@ -37,11 +37,12 @@ These two captures are from the Tizen 9 version on 8 November 2026; the standalo
 
 ## Features
 
-- Home, Apps and Settings pages with remote-control navigation.
-- Live HDMI and installed-app discovery, including device artwork for Apple TV and PlayStation.
-- Two recent-source cards that follow successful app or HDMI selections, independently of favorite order.
-- Automatic favorites, manual favorites and usage history stored locally on the TV.
-- Optional local ambient videos with matching posters, preserved aspect ratio and pause/resume handling.
+- Dark full-screen Stuekino Home, Apps and Settings pages in Norwegian with remote-control navigation (see the [Tizen 10 notes](quiet-native/tizen10/README.md#design)).
+- Live HDMI and installed-app discovery (run off the UI thread), including device artwork for Apple TV and PlayStation 5.
+- Unified scrolling **Favoritter** row combining HDMI inputs and favourite apps (plus an **Alle apper** tile), with a live focus spotlight strip.
+- Automatic favorites, manual favorites, durable atomic preferences storage and usage history stored locally on the TV.
+- Optional full-screen `1920 × 1080` local ambient Snoopy videos with matching posters, 3-loop shuffled rotation and pause/resume handling.
+- Cached pages swapped by visibility/opacity for instant tab switching and fast Home return, plus adaptive 100 ms paused foreground watching.
 - Clock, date and cached weather. The shared weather implementation is configured for **Oslo** in `quiet-native/src/NativeData.cs`.
 - Native Home re-entry and opt-in startup configuration, with separate device verification for Home, wake and cold boot.
 

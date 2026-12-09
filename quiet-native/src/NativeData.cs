@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -108,6 +109,7 @@ public sealed class NativeData
     // Errors are tracked per area so a transient failure (for example weather
     // before the network is up at boot) disappears once that area succeeds.
     readonly object errorGate = new object();
+    readonly object catalogGate = new object();
     readonly Dictionary<string, string> errors = new Dictionary<string, string>();
     readonly List<string> errorOrder = new List<string>();
     List<LibraryApp> catalogCache;
@@ -239,7 +241,34 @@ public sealed class NativeData
         }
         return before != Snapshot();
     }
-    string Snapshot() => JsonSerializer.Serialize(new { Sources, Apps, RecentKeys, FavoriteKeys, CurrentSourceId, WeatherText, WeatherSymbol });
+    // Call from the UI thread. Installed-app enumeration and catalog lookup run
+    // on a worker thread; results are applied back on the caller's context.
+    public async Task<bool> RefreshAsync()
+    {
+        var before = Snapshot();
+        RefreshSources();
+        var scan = await Task.Run(ScanApps);
+        ApplyApps(scan);
+        lock (gate)
+        {
+            RebuildKeys();
+            UpdateWeatherText();
+        }
+        return before != Snapshot();
+    }
+    // Content that changes what pages show. Weather and the active input are read
+    // separately by the UI, so they do not force a page rebuild here.
+    string Snapshot()
+    {
+        var text = new StringBuilder(1024);
+        foreach (var source in Sources)
+            text.Append(source.Id).Append(':').Append(source.Port).Append(':').Append(source.Name).Append(':').Append(source.Connected).Append('|');
+        text.Append('#');
+        foreach (var app in Apps)
+            text.Append(app.Id).Append(':').Append(app.Name).Append(':').Append(app.Asset).Append(':').Append(app.Background).Append('|');
+        text.Append('#').Append(string.Join("|", RecentKeys)).Append('#').Append(string.Join("|", FavoriteKeys));
+        return text.ToString();
+    }
     public void RefreshSources()
     {
         try
@@ -423,19 +452,27 @@ public sealed class NativeData
         }
         finally { if (pointer != IntPtr.Zero) free(pointer); }
     }
-    public void RefreshApps()
+    sealed class AppScan
     {
+        public int Result = int.MinValue;
+        public List<NativeAppInfo> Installed;
+        public List<LibraryApp> Apps;
+        public string Error;
+    }
+    // Pure with respect to UI-facing mutable state, so it may run on a worker thread.
+    AppScan ScanApps()
+    {
+        var scan = new AppScan();
         try
         {
             int result;
             var installed = DiscoverApps(out result);
-            LastAppResult = result;
+            scan.Result = result;
             if (result != 0)
             {
-                SetError("Apps", "native result " + result);
-                return;
+                scan.Error = "native result " + result;
+                return scan;
             }
-            InstalledApps = installed;
             var catalog = LoadCatalog();
             var catalogIndex = new Dictionary<string, int>(StringComparer.Ordinal);
             for (int i = 0; i < catalog.Count; i++)
@@ -450,29 +487,47 @@ public sealed class NativeData
             // Prefer the real store launcher over the native YouTube duplicate when both exist.
             if (candidates.Any(x => x.Id == "9Ur5IzDKqV.TizenYouTube"))
                 candidates.RemoveAll(x => x.Id == "com.samsung.tv.cobalt-yt");
-            Apps = candidates.OrderBy(x => catalogIndex.TryGetValue(x.Id, out int position) ? position : int.MaxValue).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
-            lock (gate)
-            {
-                RebuildKeys();
-            }
-            ClearError("Apps");
+            scan.Installed = installed;
+            scan.Apps = candidates.OrderBy(x => catalogIndex.TryGetValue(x.Id, out int position) ? position : int.MaxValue).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         }
-        catch (Exception e) { SetError("Apps", e.Message); }
+        catch (Exception e) { scan.Error = e.Message; }
+        return scan;
     }
+    void ApplyApps(AppScan scan)
+    {
+        if (scan.Result != int.MinValue)
+            LastAppResult = scan.Result;
+        if (scan.Apps == null)
+        {
+            SetError("Apps", scan.Error);
+            return;
+        }
+        InstalledApps = scan.Installed;
+        Apps = scan.Apps;
+        lock (gate)
+        {
+            RebuildKeys();
+        }
+        ClearError("Apps");
+    }
+    public void RefreshApps() => ApplyApps(ScanApps());
     // The catalog ships read-only inside the package, so parse it once and only
-    // re-read it if the file actually changes (refreshes run every 30 seconds).
+    // re-read it if the file actually changes.
     List<LibraryApp> LoadCatalog()
     {
-        string catalogPath = Path.Combine(resourceRoot, "apps.json");
-        var info = new FileInfo(catalogPath);
-        if (!info.Exists)
-            return new List<LibraryApp>();
-        if (catalogCache != null && info.LastWriteTimeUtc == catalogStamp && info.Length == catalogLength)
+        lock (catalogGate)
+        {
+            string catalogPath = Path.Combine(resourceRoot, "apps.json");
+            var info = new FileInfo(catalogPath);
+            if (!info.Exists)
+                return new List<LibraryApp>();
+            if (catalogCache != null && info.LastWriteTimeUtc == catalogStamp && info.Length == catalogLength)
+                return catalogCache;
+            catalogCache = JsonSerializer.Deserialize<List<LibraryApp>>(File.ReadAllText(catalogPath), JsonOptions) ?? new List<LibraryApp>();
+            catalogStamp = info.LastWriteTimeUtc;
+            catalogLength = info.Length;
             return catalogCache;
-        catalogCache = JsonSerializer.Deserialize<List<LibraryApp>>(File.ReadAllText(catalogPath), JsonOptions) ?? new List<LibraryApp>();
-        catalogStamp = info.LastWriteTimeUtc;
-        catalogLength = info.Length;
-        return catalogCache;
+        }
     }
     static readonly HashSet<string> ConsumerSystemApps = new HashSet<string> { "org.tizen.netflix-app", "org.tizen.primevideo", "com.samsung.tv.aria-video", "com.samsung.tv.cobalt-yt", "com.samsung.tv.cobalt-ytkids", "com.samsung.tv.cobalt-yttv", "com.samsung.tv.cobalt-gpm", "org.tizen.browser" };
     static readonly HashSet<string> HiddenApps = new HashSet<string> { "DuskLaunch.Dusk", "com.samsung.tv.bixby-promotion", "org.bettertizen.home", "org.bettertizen.probe", "org.bettertizen.authprobe", "org.bettertizen.permissionprobe", "NuvioTV001.EngineFsService", "NuvioTV001.PluginService", "2025ePop01.SmartTV", "yL49PNFmjW.PromotionApp", "w2VwCK465D.OTApp", "25emanual2.emanual" };

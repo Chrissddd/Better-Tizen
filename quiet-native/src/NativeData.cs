@@ -123,6 +123,7 @@ public sealed class NativeData
     public string WeatherText { get; private set; } = "";
     public string WeatherCity => "Oslo";
     public string WeatherSymbol { get; private set; } = "";
+    public string WeatherIconKey { get; private set; } = "";
     public string LastError
     {
         get
@@ -742,10 +743,19 @@ public sealed class NativeData
         {
             WeatherText = "";
             WeatherSymbol = "";
+            WeatherIconKey = "";
             return;
         }
         string description = item.Code == 0 ? "Klart" : item.Code == 1 ? "Lettskyet" : item.Code == 2 ? "Delvis skyet" : item.Code == 3 ? "Skyet" : item.Code == 45 || item.Code == 48 ? "Tåke" : item.Code >= 71 && item.Code <= 77 || item.Code == 85 || item.Code == 86 ? "Snø" : item.Code >= 95 ? "Torden" : item.Code >= 51 ? "Regn" : "Vær";
         WeatherSymbol = item.Code == 0 ? (item.IsDay ? "☀" : "☾") : description == "Snø" ? "❄" : description == "Regn" || description == "Torden" ? "☂" : "☁";
+        WeatherIconKey = item.Code == 0 ? (item.IsDay ? "clear-day" : "clear-night")
+            : item.Code == 1 || item.Code == 2 ? (item.IsDay ? "partly-cloudy-day" : "partly-cloudy-night")
+            : item.Code == 3 ? "cloudy"
+            : item.Code == 45 || item.Code == 48 ? "fog"
+            : description == "Snø" ? "snow"
+            : description == "Torden" ? "thunderstorms"
+            : description == "Regn" ? "rain"
+            : "cloudy";
         WeatherText = FormatTemperature(item.Temperature) + "° · " + description;
     }
 }

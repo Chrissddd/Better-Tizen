@@ -118,7 +118,19 @@ def package_resources(destination, media_dir=None, artwork_dirs=(), workspace=WO
                     if source.is_file():
                         shutil.copy2(source, view / "launcher/assets" / source.name)
         # Deliberately never import any reports, settings seeds or app history.
-        return module.package_assets(view, view / "native", destination, seed=None)
+        media_count = module.package_assets(view, view / "native", destination, seed=None)
+        google_m3 = ROOT / "assets/google-m3"
+        if google_m3.is_dir():
+            for sub in ("fonts", "icons", "lottie", "models", "licenses"):
+                src_sub = google_m3 / sub
+                if not src_sub.is_dir():
+                    continue
+                dst_sub = destination / sub
+                dst_sub.mkdir(parents=True, exist_ok=True)
+                for item in src_sub.iterdir():
+                    if item.is_file() and item.suffix.lower() in {".ttf", ".svg", ".json", ".glb", ".txt"}:
+                        shutil.copy2(item, dst_sub / item.name)
+        return media_count
 
 
 def profiles_file(explicit=None):

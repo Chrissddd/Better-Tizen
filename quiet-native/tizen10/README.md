@@ -1,7 +1,7 @@
 # Quiet Home for Tizen 10
 
 The standalone .NET/NUI port installs as **`org.bettertizen.home`**, version
-**2.1.1** (Bento Kino). It keeps its resources and preferences inside its own application
+**3.0.0** (Material 3 Expressive · Prism Stage). It keeps its resources and preferences inside its own application
 directories. It does not replace Bixby Promotion or write Samsung's main-operation
 default-app assignment.
 
@@ -103,46 +103,24 @@ startup setup. It also needs a valid local diagnostic callback configuration
 
 ## Design
 
-Version **2.1.0 (Bento Kino)** is a ground-up dark modular living-room design in Norwegian:
+Version **3.0.0 (Material 3 Expressive · Prism Stage)** combines Google's Material 3 Expressive design system with native Tizen 10 3D, frosted glass, Lottie animations and the living Snoopy backdrop:
 
-![Quiet Home 2.1.0 Bento Kino Home preview](../../docs/screenshots/bento-home.png)
+![Quiet Home 3.0.0 Material 3 Expressive Prism Stage preview](../../docs/screenshots/m3-home-snoopy.png)
 
-| Apps (`Apper`) | Quick Settings (`Innstillinger`) |
+| Snoopy Stargazing backdrop | Quick Settings (Material Symbols) |
 | --- | --- |
-| ![Quiet Home 2.1.0 Apps 5x3 grid](../../docs/screenshots/bento-apps.png) | ![Quiet Home 2.1.0 Quick Settings 4x2 tiles](../../docs/screenshots/bento-settings.png) |
+| ![Prism Stage Stargazing](../../docs/screenshots/m3-home-stargazing.png) | ![Material 3 Quick Settings](../../docs/screenshots/m3-settings.png) |
 
-| Rotating Snoopy backdrop | Default build without local media |
-| --- | --- |
-| ![Bento Kino Stargazing backdrop](../../docs/screenshots/bento-home-stargazing.png) | ![Bento Kino twilight glow fallback](../../docs/screenshots/bento-home-fallback.png) |
-
-> *1920 × 1080 UI previews rendered from the 2.1.0 Bento Kino layout and design tokens.*
+> *1920 × 1080 UI previews rendered from the 3.0.0 Material 3 Expressive layout and bundled Google assets.*
 
 - **Home (`Hjem`)**:
-  - Full-screen `1920 × 1080` Snoopy ambient video canvas (exact 16:9, zero
-    reliance on DALi `ClipChildren`) with a seamless radial top-left vignette
-    and bottom stage gradient. Without local media, Home displays a deep
-    twilight gradient with a subtle brand-tinted radial glow.
-  - Large living-room clock (`104 px`), full Norwegian date and cached Oslo
-    weather top-left (no corner brand wordmark), paired with live interactive
-    **Volum**, **Lys** and **Innstillinger** pills top-right.
-  - **3-zone Bento grid** at the bottom with predictable 2D D-pad navigation:
-    two wide HDMI source cards (left), a 3 × 2 favorite apps mosaic (center),
-    and **Alle apper** (with a dynamic 4-app mini preview) plus live
-    **Hurtigkontroller** with volume bar (right).
-- **Apps (`Apper`)**: Frameless Google TV-style top tabs (`Hjem / Apper / Innstillinger`)
-  with clock/weather on the same baseline, a 5 × 3 grid of 16:9 cards and page
-  indicator pills.
-- **Settings (`Innstillinger`)**: Eight dark architectural glass tiles; Volume
-  and Brightness include live level bars, and Game Mode, Sleep Timer and Sound
-  show live status dots.
-- **Focus & navigation**: Outer white focus ring with a small breathing gap,
-  subtle scale and lift eased over 170 ms (`EaseOutSine`). Up from the Bento
-  reaches the top-right live pills; Back returns Home (or switches to the last
-  input from Home). Hold OK on an app tile to pin, unpin or reorder favorites.
+  - Full-screen `1920 × 1080` Snoopy living backdrop (OS-foreground-locked via `CanPlayAmbient()`) with a dynamic Material 3 color aurora (`MaterialDynamicColor.cs`) that adapts to the focused HDMI input or app. Without Snoopy media, `Scene3DPrism.cs` renders a full-scale rotating 3D glTF 2.0 glass prism (`models/m3-prism.glb`) in `Tizen.NUI.Scene3D`.
+  - Floating frosted-glass top bar (`RenderEffect.CreateBackgroundBlurEffect`) with Google **Outfit** typography, `Hjem / Apper / Innstillinger` capsule navigation, a live **`LottieAnimationView` Meteocons** animated weather pill (`lottie/weather-*.json`), and a clock/date pill.
+  - 3D tilted frosted-glass Hero Spotlight Card (`Orientation` Y-axis tilt) featuring a Google Material 3 Expressive scalloped badge, official **Material Symbols Rounded** icons (`icons/m3-*.svg`), primary pill CTA and circular quick-control buttons (**Volum**, **Lysstyrke**, **Innstillinger**).
+  - Bottom Expressive Spring Rail with native `AlphaFunctionSpringData` overshoot physics, subtle 3D focus tilt, colored underglow, outer white focus ring and a circular `Alle apper` button.
+- **Apps (`Apper`) & Settings (`Innstillinger`)**: Shared frosted-glass top bar, 5 × 3 app grid, and 4 × 2 frosted-glass tiles using Material Symbols Rounded icons and thick Material 3 sliders with pill thumbs.
 
-Ambient clips start on a random clip, loop three times and then advance in a
-shuffled order that never repeats the clip just played. If playback position
-cannot be observed, clips fall back to a 90-second rotation cap.
+Ambient clips start on a random clip, loop three times and rotate in a shuffled order. Both `NativeAmbient`, `LottieAnimationView` and `Scene3DPrism` pause automatically whenever Quiet Home loses foreground or focus.
 
 ## Rendering and navigation
 
@@ -186,7 +164,7 @@ After reviewing the package and preparing your own Developer Mode connection,
 standard SDK deployment is:
 
 ```sh
-tizen install -s TV_IP:26101 -n org.bettertizen.home-2.1.1.tpk -- quiet-native/tizen10/.local/packages-out
+tizen install -s TV_IP:26101 -n org.bettertizen.home-3.0.0.tpk -- quiet-native/tizen10/.local/packages-out
 tizen run -s TV_IP:26101 -p org.bettertizen.home
 ```
 

@@ -1,5 +1,6 @@
 // Adapted from Quiet Tizen cf518d7a9278dca7990e27756218258e44044a29.
-// Original MIT license and asset/font notices are retained with this build.
+// Original MIT license and third-party asset/font notices (Outfit OFL, Material Symbols Apache 2.0,
+// Meteocons MIT) are retained with this build.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -49,32 +50,38 @@ public sealed class QuietHome : NUIApplication
     {
         public string Name, Action, Description;
         public LibraryApp App;
-        public bool Source, Connected;
+        public bool Source, Connected, AllApps;
         public int Port;
     }
 
     sealed class Slot
     {
-        public View Card, FocusRing, Bar, StatusDot;
+        public View Card, FocusRing, Underglow, Bar, Thumb, StatusDot;
         public ImageView Icon;
         public TextLabel Label, Value;
-        public string Name, Action, Description;
-        public Color Tint;
-        public bool Source, Connected, Wide, Pill;
+        public string Name, Action, Description, Kicker, CtaText;
+        public RuntimeCard Entry;
+        public MaterialPalette Palette;
+        public bool Source, Connected, Circle, HeroAction;
         public int Row, Col, X, Y, W, H, Page, LabelY;
     }
 
-    // One cached page. Pages stay on the scene hidden at zero opacity, so moving
-    // between views or returning Home swaps visibility without re-creating views.
     sealed class PageView
     {
         public int Key, Page, Version, Source;
-        public View Root, Glow, HomeVolBar;
+        public View Root, Aura, RailContainer;
+        public View HeroCard, HeroScallop, HeroCta, HeroStatusDot, HeroArtHost;
+        public ImageView HeroScallopIcon, HeroCtaIcon;
+        public TextLabel HeroKicker, HeroTitle, HeroSub, HeroCtaLabel;
+        public Scene3DPrism Prism3D;
+        public LottieAnimationView WeatherLottie;
+        public string WeatherLottieKey = "";
+        public View WeatherPill;
         public readonly List<View> Views = new List<View>();
         public readonly List<Slot> Slots = new List<Slot>();
         public TextLabel[] Tabs;
-        public TextLabel Clock, DateLine, Notice, Detail, FooterRight;
-        public TextLabel HomeVolPill, HomeBrightPill, HomeCtrlTitle, HomeCtrlSub;
+        public TextLabel Clock, DateLine, WeatherTemp, WeatherCity, Notice, Detail, FooterRight;
+        public int RailScrollX;
         public bool TabsFocused;
     }
 
@@ -103,9 +110,9 @@ public sealed class QuietHome : NUIApplication
     string libraryError = "";
     TextLabel clock, dateLine, notice, detail, footerRight;
     TextLabel[] tabs;
-    Animation focusAnimation;
-    bool fontLoaded;
-    int page, selected = -1, area = 1, lastSource;
+    Animation focusAnimation, railAnimation, heroAnimation;
+    bool fontLoaded, outfitLoaded;
+    int page, selected = -1, area = 1, lastSource, lastRailIndex;
     string editing = "";
     long buildMilliseconds;
     int currentVolume = -1, currentMute = -1;
@@ -117,41 +124,31 @@ public sealed class QuietHome : NUIApplication
     long lastKeyAt;
     static readonly int ProcessId = Environment.ProcessId;
 
-    // ---- Design tokens (Quiet Home 2.1 — Bento Kino) -------------------------
-    static readonly Color Bg = new Color(0.027f, 0.035f, 0.055f, 1f);
-    static readonly Color BgTop = new Color(0.055f, 0.075f, 0.125f, 1f);
-    static readonly Color Surface = new Color(0.078f, 0.098f, 0.149f, 1f);
-    static readonly Color BentoUtil = new Color(0.078f, 0.098f, 0.149f, 0.88f);
-    static readonly Color BentoUtilFocus = new Color(0.106f, 0.133f, 0.204f, 0.94f);
-    static readonly Color PillBg = new Color(0.047f, 0.063f, 0.094f, 0.62f);
-    static readonly Color TileSurface = new Color(0.071f, 0.090f, 0.137f, 1f);
-    static readonly Color TileFocus = new Color(0.090f, 0.118f, 0.180f, 1f);
-    static readonly Color TileEdit = new Color(0.102f, 0.141f, 0.220f, 1f);
-    static readonly Color InkDark = new Color(0.035f, 0.047f, 0.078f, 1f);
+    // ---- Design tokens (Quiet Home 3.0 — Material 3 Expressive · Prism Stage) -
+    static readonly Color Bg = new Color(0.020f, 0.027f, 0.051f, 1f);
+    static readonly Color BgTop = new Color(0.055f, 0.075f, 0.145f, 1f);
+    static readonly Color GlassPill = new Color(0.063f, 0.086f, 0.145f, 0.68f);
+    static readonly Color GlassTile = new Color(0.067f, 0.090f, 0.153f, 0.84f);
+    static readonly Color GlassTileFocus = new Color(0.098f, 0.129f, 0.212f, 0.94f);
+    static readonly Color GlassTileEdit = new Color(0.110f, 0.157f, 0.255f, 0.96f);
+    static readonly Color InkDark = new Color(0.043f, 0.075f, 0.169f, 1f);
     static readonly Color White = new Color(1f, 1f, 1f, 1f);
     static readonly Color Clear = new Color(0f, 0f, 0f, 0f);
     static readonly Color ConnectedGreen = new Color(0.290f, 0.871f, 0.502f, 1f);
     static readonly Color EditAccent = new Color(0.490f, 0.827f, 0.988f, 1f);
     static readonly Color Alert = new Color(0.988f, 0.647f, 0.647f, 1f);
-    static readonly Color DefaultTint = new Color(0.24f, 0.34f, 0.56f, 1f);
     static Color Fade(float alpha) => new Color(1f, 1f, 1f, alpha);
 
-    // Home Bento geometry (1920x1080, 88px safe margin -> 1744px stage)
-    const int HomeMargin = 88;
-    const int BentoTop0 = 584, BentoTop1 = 790, BentoH = 186, BentoRadius = 22;
-    const int SrcX = 88, SrcW = 492;
-    const int AppX0 = 604, AppW = 266, AppPitch = 286;
-    const int UtilX = 1466, UtilW = 366, MiniBarW = 314;
+    // Home Prism Stage geometry (1920x1080, 84px margin)
+    const int Margin = 84;
+    const int HeroX = 84, HeroY = 194, HeroW = 824, HeroH = 420, HeroRadius = 42;
+    const int RailY = 762, RailCardW = 248, RailCardH = 148, RailGap = 24, RailRadius = 30;
+    const int CircleSize = 148;
+    const int GridCardW = 320, GridCardH = 180, GridPitchX = 352, GridTop = 224, GridPitchY = 250, GridRadius = 24;
+    const int TileW = 408, TileH = 296, TilePitchX = 440, TilePitchY = 328, TileTop = 230, TileRadius = 30, BarWidth = 352;
+    static readonly int[] NavTabWidths = { 126, 134, 198 };
 
-    // Subpage geometry (Apps & Quick Settings, 96px safe margin -> 1728px stage)
-    const int SubMargin = 96;
-    const int GridCardW = 320, GridCardH = 180, GridPitchX = 352, GridTop = 216, GridPitchY = 250, GridRadius = 18;
-    const int TileW = 408, TileH = 296, TilePitchX = 440, TilePitchY = 328, TileTop = 224, TileRadius = 24, BarWidth = 352;
-    static readonly int[] SubTabWidths = { 126, 134, 198 };
-
-    const int FocusMs = 170, RepeatGuardMs = 50, StateCoalesceMs = 300;
-    static readonly string[] FullDays = { "Søndag", "Mandag", "Tirsdag", "Onsdag", "Torsdag", "Fredag", "Lørdag" };
-    static readonly string[] FullMonths = { "januar", "februar", "mars", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "desember" };
+    const int FocusSpringMs = 340, RailScrollMs = 260, RepeatGuardMs = 50, StateCoalesceMs = 300;
     static readonly string[] ShortDays = { "Søn", "Man", "Tir", "Ons", "Tor", "Fre", "Lør" };
     static readonly string[] ShortMonths = { "jan", "feb", "mar", "apr", "mai", "jun", "jul", "aug", "sep", "okt", "nov", "des" };
 
@@ -183,8 +180,12 @@ public sealed class QuietHome : NUIApplication
             Path.Combine(Tizen.Applications.Application.Current.DirectoryInfo.Data, "quiet-watcher-state.json"),
             OnWatcherSelfForegroundChanged);
         NativeDiagnostics.WatcherSnapshot = () => watcher.Snapshot();
-        try { fontLoaded = FontClient.Instance.AddCustomFontDirectory(Root + "fonts"); }
-        catch { fontLoaded = false; }
+        try
+        {
+            fontLoaded = FontClient.Instance.AddCustomFontDirectory(Root + "fonts");
+            outfitLoaded = fontLoaded && File.Exists(Root + "fonts/Outfit-Bold.ttf");
+        }
+        catch { fontLoaded = false; outfitLoaded = false; }
         try
         {
             data = new NativeData(Root, LocalData);
@@ -194,8 +195,7 @@ public sealed class QuietHome : NUIApplication
         }
         catch (Exception ex) { libraryError = ex.Message; throw; }
         RefreshSettings();
-        // Full-screen 16:9 Snoopy wallpaper is hard-gated on CanPlayAmbient so a background
-        // process at cold boot or during TV/HDMI playback can never allocate a VideoView.
+        // Full-screen 16:9 Snoopy living backdrop, strictly OS-foreground-gated via CanPlayAmbient.
         ambient = new NativeAmbient(Root + "ambient/", activity => { ambientStatus = activity; WriteState(activity, true); }, 1920, 1080, 0, CanPlayAmbient);
         Window.Default.BackgroundColor = Bg;
         Window.Default.Title = "Quiet Home";
@@ -207,7 +207,6 @@ public sealed class QuietHome : NUIApplication
         BuildPage();
         clockTimer = new Tizen.NUI.Timer(5000);
         clockTimer.Tick += (s, e) => { UpdateHeader(); return true; };
-        // Installed apps and inputs are refreshed off the UI thread while visibly resumed.
         dataTimer = new Tizen.NUI.Timer(60000);
         dataTimer.Tick += (s, e) => { if (resumed) _ = RefreshDataAsync(); return true; };
         holdTimer = new Tizen.NUI.Timer(650);
@@ -225,7 +224,7 @@ public sealed class QuietHome : NUIApplication
     }
 
     // Snoopy video is allowed ONLY when Quiet Home is actively resumed, focused, visible,
-    // on the Home launcher page with Bento UI mounted, and confirmed as the OS fullscreen app.
+    // on Home (page == 0) with UI mounted, and confirmed as OS current_fullscreen_appid.
     bool CanPlayAmbient() =>
         resumed &&
         windowFocused &&
@@ -244,8 +243,25 @@ public sealed class QuietHome : NUIApplication
         ambientGateAttempts = 0;
     }
 
-    void SyncAmbientState(bool allowRetry = false)
+    void SyncVisualAnimations(bool allowRetry = false)
     {
+        bool homeVisible = resumed && windowFocused && shown != null;
+        foreach (var entry in pages.Values)
+        {
+            bool pageLive = homeVisible && entry == shown;
+            entry.Prism3D?.SetActive(pageLive);
+            try
+            {
+                if (entry.WeatherLottie != null)
+                {
+                    if (pageLive)
+                        entry.WeatherLottie.Play();
+                    else
+                        entry.WeatherLottie.Pause();
+                }
+            }
+            catch { }
+        }
         if (CanPlayAmbient())
         {
             StopAmbientGateTimer();
@@ -301,7 +317,7 @@ public sealed class QuietHome : NUIApplication
             return;
         }
         if (resumed && windowFocused && page == 0)
-            SyncAmbientState(false);
+            SyncVisualAnimations(false);
     }
 
     void OnWindowFocusChanged(object sender, Window.FocusChangedEventArgs e)
@@ -311,10 +327,15 @@ public sealed class QuietHome : NUIApplication
         {
             StopAmbientGateTimer();
             ambient?.SetActive(false);
+            foreach (var entry in pages.Values)
+            {
+                entry.Prism3D?.SetActive(false);
+                try { entry.WeatherLottie?.Pause(); } catch { }
+            }
         }
         else if (resumed)
         {
-            SyncAmbientState(true);
+            SyncVisualAnimations(true);
         }
     }
 
@@ -345,14 +366,12 @@ public sealed class QuietHome : NUIApplication
             {
                 shown.Root.Opacity = 1f;
                 shown.Root.Show();
-                if (page == 0)
-                    UpdateHomeTelemetry();
-                else if (page == 2)
+                if (page == 2)
                     UpdateFocus(false);
             }
         }
         UpdateHeader();
-        SyncAmbientState(true);
+        SyncVisualAnimations(true);
         WriteState("resumed");
         ScheduleRefresh(1200);
         _ = RefreshDataAsync();
@@ -366,21 +385,13 @@ public sealed class QuietHome : NUIApplication
         {
             if (resumed)
                 OpenSettings("settings_request");
-            else
-            {
-                pendingControlPage = "settings";
-                pendingControlActivity = "settings_request";
-            }
+            else { pendingControlPage = "settings"; pendingControlActivity = "settings_request"; }
         }
         else if (requested == "apps")
         {
             if (resumed)
                 OpenApps("apps_request");
-            else
-            {
-                pendingControlPage = "apps";
-                pendingControlActivity = "apps_request";
-            }
+            else { pendingControlPage = "apps"; pendingControlActivity = "apps_request"; }
         }
         else
         {
@@ -388,11 +399,7 @@ public sealed class QuietHome : NUIApplication
             string activity = e.ReceivedAppControl.ExtraData.TryGet("quiet_origin", out origin) && origin == "home_watcher" ? "watcher_home_request" : "home_request";
             if (resumed)
                 Home(activity);
-            else
-            {
-                pendingControlPage = "home";
-                pendingControlActivity = activity;
-            }
+            else { pendingControlPage = "home"; pendingControlActivity = activity; }
             FlushState();
             _ = NativeDiagnostics.SendAsync("app_control", File.Exists(StateFile) ? File.ReadAllText(StateFile) : "");
         }
@@ -412,6 +419,11 @@ public sealed class QuietHome : NUIApplication
         dataTimer?.Stop();
         refreshTimer?.Stop();
         ambient?.SetActive(false);
+        foreach (var entry in pages.Values)
+        {
+            entry.Prism3D?.SetActive(false);
+            try { entry.WeatherLottie?.Pause(); } catch { }
+        }
         WriteState("paused");
     }
 
@@ -419,6 +431,8 @@ public sealed class QuietHome : NUIApplication
     {
         watcher?.Dispose();
         ambient?.Dispose();
+        foreach (var entry in pages.Values)
+            entry.Prism3D?.Dispose();
         startupSetupTimer?.Stop();
         startupSetupTimer?.Dispose();
         qaTimer?.Stop();
@@ -505,66 +519,57 @@ public sealed class QuietHome : NUIApplication
     {
         if (page != 0)
             return 0;
-        int src = slots.FindIndex(slot => slot.Row >= 0 && slot.Action == "hdmi:" + lastSource);
+        int src = slots.FindIndex(slot => slot.Row == 0 && slot.Action == "hdmi:" + lastSource);
         if (src >= 0)
             return src;
         int first = slots.FindIndex(slot => slot.Row == 0);
         return first >= 0 ? first : 0;
     }
 
-    static string HomeDateLine(DateTime now, NativeData data)
-    {
-        string date = FullDays[(int)now.DayOfWeek] + " " + now.Day + ". " + FullMonths[now.Month - 1];
-        if (string.IsNullOrWhiteSpace(data?.WeatherText))
-            return date;
-        string weather = data.WeatherText.Replace("° · ", "° ");
-        return date + "  ·  " + weather + " i " + data.WeatherCity;
-    }
-
-    static string SubDateLine(DateTime now, NativeData data)
-    {
-        string date = ShortDays[(int)now.DayOfWeek] + " " + now.Day + ". " + ShortMonths[now.Month - 1];
-        if (string.IsNullOrWhiteSpace(data?.WeatherText))
-            return date;
-        return date + " · " + data.WeatherText.Replace("° · ", "° ");
-    }
+    static string ShortDateText(DateTime now) =>
+        ShortDays[(int)now.DayOfWeek] + " " + now.Day + ". " + ShortMonths[now.Month - 1];
 
     void UpdateHeader()
     {
         var now = DateTime.Now;
         SetText(clock, now.ToString("HH:mm", CultureInfo.InvariantCulture));
-        SetText(dateLine, page == 0 ? HomeDateLine(now, data) : SubDateLine(now, data));
+        SetText(dateLine, ShortDateText(now));
+        if (shown != null)
+            UpdateWeatherPill(shown);
         if (page == 0)
-            SetText(footerRight, "Tilbake · " + SourceName("hdmi:" + lastSource));
+            SetText(footerRight, "OK åpner · Hold OK for favoritter · Tilbake: " + SourceName("hdmi:" + lastSource));
     }
 
-    void UpdateHomeTelemetry()
+    void UpdateWeatherPill(PageView view)
     {
-        if (shown == null || shown.Page != 0)
+        if (view?.WeatherPill == null)
             return;
-        string volShort = currentMute == 1 ? "Lyd av" : currentVolume >= 0 ? "Vol " + currentVolume.ToString(CultureInfo.InvariantCulture) : "Volum";
-        string brightVal = BrightnessDisplay();
-        string brightShort = string.IsNullOrEmpty(brightVal) ? "Lys" : "Lys " + brightVal;
-        SetText(shown.HomeVolPill, volShort);
-        SetText(shown.HomeBrightPill, brightShort);
-        string ctrlTitle = currentMute == 1 ? "Lyd av" : currentVolume >= 0 ? "Volum " + currentVolume.ToString(CultureInfo.InvariantCulture) : "Innstillinger";
-        string gm = SettingName("game-mode");
-        string ctrlSub = (string.IsNullOrEmpty(brightVal) ? "Bilde og lyd" : "Lysstyrke " + brightVal) + (gm != "Utilgjengelig" ? " · Spillmodus " + gm : "");
-        SetText(shown.HomeCtrlTitle, ctrlTitle);
-        SetText(shown.HomeCtrlSub, ctrlSub);
-        if (shown.HomeVolBar != null)
+        bool hasWeather = !string.IsNullOrWhiteSpace(data?.WeatherText);
+        view.WeatherPill.Opacity = hasWeather ? 1f : 0f;
+        if (!hasWeather)
+            return;
+        string cleanWeather = data.WeatherText.Replace("° · ", "° ");
+        SetText(view.WeatherTemp, cleanWeather);
+        SetText(view.WeatherCity, data.WeatherCity);
+        string key = string.IsNullOrWhiteSpace(data.WeatherIconKey) ? "cloudy" : data.WeatherIconKey;
+        if (view.WeatherLottie != null && view.WeatherLottieKey != key)
         {
-            double frac = currentMute == 1 || currentVolume < 0 ? 0 : Math.Clamp(currentVolume / 100.0, 0, 1);
-            shown.HomeVolBar.Size2D = new Size2D((int)Math.Round(MiniBarW * frac), 7);
-            shown.HomeVolBar.Opacity = frac > 0 ? 1 : 0;
+            string lottiePath = Root + "lottie/weather-" + key + ".json";
+            if (!File.Exists(lottiePath))
+                lottiePath = Root + "lottie/weather-cloudy.json";
+            if (File.Exists(lottiePath))
+            {
+                try
+                {
+                    view.WeatherLottie.URL = lottiePath;
+                    view.WeatherLottie.LoopCount = -1;
+                    view.WeatherLottieKey = key;
+                    if (resumed && windowFocused && view == shown)
+                        view.WeatherLottie.Play();
+                }
+                catch { }
+            }
         }
-    }
-
-    string BrightnessDisplay()
-    {
-        if (double.TryParse(SettingValue("brightness"), NumberStyles.Float, CultureInfo.InvariantCulture, out var level))
-            return level.ToString("0", CultureInfo.InvariantCulture);
-        return "";
     }
 
     static void SetText(TextLabel label, string text)
@@ -622,11 +627,10 @@ public sealed class QuietHome : NUIApplication
             return;
         if (optionsOpen || movingFavorite || editing != "" || holdPending)
         {
-            if (resumed)
-                ScheduleRefresh(500);
+            ScheduleRefresh(500);
             return;
         }
-        if (resumed && Environment.TickCount64 - lastKeyAt < 400)
+        if (Environment.TickCount64 - lastKeyAt < 400)
         {
             ScheduleRefresh(400);
             return;
@@ -680,6 +684,8 @@ public sealed class QuietHome : NUIApplication
         CloseOptions();
         var stopwatch = Stopwatch.StartNew();
         StopFocusAnimation();
+        StopRailAnimation();
+        StopHeroAnimation();
         int key = PageKey();
         if (!pages.TryGetValue(key, out var view) || IsStale(view))
         {
@@ -703,12 +709,12 @@ public sealed class QuietHome : NUIApplication
         if (selected < 0)
             selected = DefaultSelection();
         selected = slots.Count == 0 ? -1 : Math.Max(0, Math.Min(selected, slots.Count - 1));
-        if (page == 0)
-            UpdateHomeTelemetry();
+        if (page == 0 && selected >= 0 && slots[selected].Row == 0)
+            lastRailIndex = selected;
         UpdateFocus(false);
         UpdateHeader();
         buildMilliseconds = stopwatch.ElapsedMilliseconds;
-        SyncAmbientState(true);
+        SyncVisualAnimations(true);
         WriteState("page_ready", true);
     }
 
@@ -747,6 +753,7 @@ public sealed class QuietHome : NUIApplication
         }
         if (focused != null && view.Slots.Contains(focused))
             focused = null;
+        view.Prism3D?.Dispose();
         foreach (var cached in artworkCache.Values)
             if (cached.Owner == view)
             {
@@ -766,7 +773,7 @@ public sealed class QuietHome : NUIApplication
         view.Root.Dispose();
     }
 
-    // ---- Building blocks -----------------------------------------------------
+    // ---- Typography & UI Building Blocks (Google Outfit + Material Symbols) --
     View Add(View v)
     {
         building.Views.Add(v);
@@ -774,16 +781,62 @@ public sealed class QuietHome : NUIApplication
         return v;
     }
 
-    View Panel(int x, int y, int w, int h, Color color, int radius = 18) =>
+    View Panel(int x, int y, int w, int h, Color color, int radius = 24) =>
         Add(new View { Position2D = new Position2D(x, y), Size2D = new Size2D(w, h), BackgroundColor = color, CornerRadius = new Vector4(radius, radius, radius, radius) });
 
-    TextLabel Text(string text, int x, int y, int w, int h, float size, Color color, string face = "Medium") =>
-        (TextLabel)Add(Label(text, x, y, w, h, size, color, face));
+    TextLabel Text(string text, int x, int y, int w, int h, float size, Color color, string weight = "Medium") =>
+        (TextLabel)Add(Label(text, x, y, w, h, size, color, weight));
 
-    TextLabel Label(string text, int x, int y, int w, int h, float size, Color color, string face = "Medium") =>
-        new TextLabel { Text = text, Position2D = new Position2D(x, y), Size2D = new Size2D(w, h), PixelSize = size, FontFamily = "Quiet Inter " + face, TextColor = color, VerticalAlignment = VerticalAlignment.Center };
+    TextLabel Label(string text, int x, int y, int w, int h, float size, Color color, string weight = "Medium")
+    {
+        var label = new TextLabel
+        {
+            Text = text,
+            Position2D = new Position2D(x, y),
+            Size2D = new Size2D(w, h),
+            PixelSize = size,
+            TextColor = color,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        ApplyTypography(label, weight);
+        return label;
+    }
 
-    View CardView(int x, int y, int w, int h, int radius, Color color, View parent = null)
+    void ApplyTypography(TextLabel label, string weight)
+    {
+        if (outfitLoaded)
+        {
+            label.FontFamily = "Outfit";
+            var style = new PropertyMap();
+            string w = weight == "Display" || weight == "Bold" ? "bold" : weight == "Semibold" ? "semiBold" : "medium";
+            style.Add("weight", new PropertyValue(w));
+            label.FontStyle = style;
+        }
+        else
+        {
+            label.FontFamily = "Quiet Inter " + (weight == "Bold" ? "Display" : weight);
+        }
+    }
+
+    ImageView MaterialIcon(string name, int x, int y, int size, Color tint)
+    {
+        string path = Root + "icons/m3-" + name + ".svg";
+        if (!File.Exists(path))
+            path = Root + "symbol-settings.png";
+        return new ImageView
+        {
+            ResourceUrl = path,
+            Position2D = new Position2D(x, y),
+            Size2D = new Size2D(size, size),
+            DesiredWidth = size * 2,
+            DesiredHeight = size * 2,
+            Color = tint,
+            FittingMode = FittingModeType.ShrinkToFit,
+            SamplingMode = SamplingModeType.BoxThenLanczos
+        };
+    }
+
+    View CardView(int x, int y, int w, int h, int radius, Color color, View parent = null, bool glass = false)
     {
         var card = new View
         {
@@ -794,10 +847,12 @@ public sealed class QuietHome : NUIApplication
             BackgroundColor = color,
             CornerRadius = new Vector4(radius, radius, radius, radius),
             BorderlineWidth = 1,
-            BorderlineColor = Fade(.12f),
+            BorderlineColor = Fade(.16f),
             BorderlineOffset = -1,
-            BoxShadow = new Shadow(28, new Color(0, 0, 0, .50f), new Vector2(0, 12), new Vector2(0, 0))
+            BoxShadow = new Shadow(30, new Color(0, 0, 0, .52f), new Vector2(0, 14), new Vector2(0, 0))
         };
+        if (glass)
+            MaterialExpressive.TryApplyGlassBlur(card, 24f);
         if (parent == null)
             Add(card);
         else
@@ -862,8 +917,8 @@ public sealed class QuietHome : NUIApplication
                 BuildLibrary();
             else
                 BuildSettings();
-            BuildSubChrome();
         }
+        BuildTopExpressiveChrome();
         foreach (var slot in building.Slots)
             ApplySlotStyle(slot, false, null);
         var result = building;
@@ -871,362 +926,546 @@ public sealed class QuietHome : NUIApplication
         return result;
     }
 
-    // ---- Home (Konsept B — Bento Kino) ---------------------------------------
+    // ---- Shared Google Material 3 Expressive Floating Top Bar ----------------
+    void BuildTopExpressiveChrome()
+    {
+        var view = building;
+        // Left: Floating frosted-glass Material 3 navigation capsule (Hjem / Apper / Innstillinger)
+        int navTotalW = NavTabWidths.Sum() + 12 + 16;
+        var navCapsule = Panel(Margin, 46, navTotalW, 64, GlassPill, 32);
+        navCapsule.BorderlineWidth = 1;
+        navCapsule.BorderlineColor = Fade(.18f);
+        navCapsule.BorderlineOffset = -1;
+        navCapsule.BoxShadow = new Shadow(24, new Color(0, 0, 0, .40f), new Vector2(0, 10), new Vector2(0, 0));
+        MaterialExpressive.TryApplyGlassBlur(navCapsule, 24f);
+
+        string[] nav = { "Hjem", "Apper", "Innstillinger" };
+        var pageTabs = new TextLabel[3];
+        int cursor = 8;
+        for (int i = 0; i < 3; i++)
+        {
+            bool active = i == page;
+            var tab = Label(nav[i], cursor, 8, NavTabWidths[i], 48, 21, active ? InkDark : Fade(.70f), "Semibold");
+            tab.HorizontalAlignment = HorizontalAlignment.Center;
+            tab.CornerRadius = new Vector4(24, 24, 24, 24);
+            tab.BackgroundColor = active ? White : Clear;
+            navCapsule.Add(tab);
+            pageTabs[i] = tab;
+            cursor += NavTabWidths[i] + 6;
+        }
+        view.Tabs = pageTabs;
+
+        // Right-1: Animated Meteocons Lottie Weather Pill
+        int clkW = 264, clkX = 1920 - Margin - clkW;
+        int wPillW = 248, wPillX = clkX - 16 - wPillW;
+        var wPill = Panel(wPillX, 46, wPillW, 64, GlassPill, 32);
+        wPill.BorderlineWidth = 1;
+        wPill.BorderlineColor = Fade(.18f);
+        wPill.BorderlineOffset = -1;
+        wPill.BoxShadow = new Shadow(24, new Color(0, 0, 0, .40f), new Vector2(0, 10), new Vector2(0, 0));
+        MaterialExpressive.TryApplyGlassBlur(wPill, 24f);
+        view.WeatherPill = wPill;
+
+        try
+        {
+            var lottie = new LottieAnimationView
+            {
+                Position2D = new Position2D(14, 10),
+                Size2D = new Size2D(44, 44),
+                LoopCount = -1
+            };
+            wPill.Add(lottie);
+            view.WeatherLottie = lottie;
+        }
+        catch { }
+
+        view.WeatherTemp = Label("", 66, 9, wPillW - 82, 26, 20, White, "Semibold");
+        view.WeatherCity = Label("Oslo", 66, 35, wPillW - 82, 20, 15, Fade(.66f), "Medium");
+        wPill.Add(view.WeatherTemp);
+        wPill.Add(view.WeatherCity);
+
+        // Right-2: Expressive Clock & Date Pill
+        var clkPill = Panel(clkX, 46, clkW, 64, GlassPill, 32);
+        clkPill.BorderlineWidth = 1;
+        clkPill.BorderlineColor = Fade(.18f);
+        clkPill.BorderlineOffset = -1;
+        clkPill.BoxShadow = new Shadow(24, new Color(0, 0, 0, .40f), new Vector2(0, 10), new Vector2(0, 0));
+        MaterialExpressive.TryApplyGlassBlur(clkPill, 24f);
+
+        var now = DateTime.Now;
+        view.DateLine = Label(ShortDateText(now), 22, 0, 122, 64, 18, Fade(.68f), "Medium");
+        view.Clock = Label(now.ToString("HH:mm", CultureInfo.InvariantCulture), 140, 0, 106, 64, 32, White, "Display");
+        view.Clock.HorizontalAlignment = HorizontalAlignment.End;
+        clkPill.Add(view.DateLine);
+        clkPill.Add(view.Clock);
+
+        // Footer notice / hints
+        view.Notice = Text("", Margin, 982, 1752, 28, 19, Alert, "Semibold");
+        view.Detail = Text("", Margin, 1020, 1080, 32, 18, Fade(.50f), "Medium");
+        string hint = page == 0
+            ? "OK åpner · Hold OK for favoritter · Tilbake: " + SourceName("hdmi:" + lastSource)
+            : page == 2
+                ? "OK justerer · Tilbake til Hjem"
+                : AppLibrary.PageCount(library.Count) <= 1
+                    ? "OK åpner · Hold OK for favoritter · Tilbake til Hjem"
+                    : libraryPage + 1 < AppLibrary.PageCount(library.Count)
+                        ? "Ned for flere apper · Tilbake til Hjem"
+                        : "Opp for forrige side · Tilbake til Hjem";
+        view.FooterRight = Text(hint, 1920 - Margin - 660, 1020, 660, 32, 18, Fade(.50f), "Medium");
+        view.FooterRight.HorizontalAlignment = HorizontalAlignment.End;
+    }
+
+    // ---- Home (Konsept 1 — Material 3 Expressive · Prism Stage + Snoopy) -----
     void BuildHome()
     {
         var view = building;
-        // Full-screen 1920x1080 Snoopy canvas (exact 16:9, zero ClipChildren reliance).
+        // 1. Deep dark obsidian canvas + full-screen Snoopy living backdrop (OS-foreground-locked).
         Add(new View { Size2D = new Size2D(1920, 1080), Background = LinearGradientMap(false, new[] { 0f, 1f }, new[] { BgTop, Bg }) });
         var wallpaper = Add(new View { Size2D = new Size2D(1920, 1080) });
         ambient.Attach(wallpaper);
         ambientHost = view;
-        view.Glow = Add(new View { Size2D = new Size2D(1920, 1080), Opacity = ambient.HasMedia ? 0 : 1 });
 
-        // Proven linear gradient scrims (matching 1.1.1 on QN85F) protect the clock and Bento stage.
-        Scrim(0, 0, 1920, 220, false, new[] { 0f, 1f }, new[] { .62f, 0f });
-        Scrim(0, 0, 760, 320, true, new[] { 0f, 1f }, new[] { .54f, 0f });
-        Scrim(0, 430, 1920, 650, false, new[] { 0f, .38f, 1f }, new[] { 0f, .68f, .96f });
+        // 2. Dynamic Color Aurora Layer (reacts live to focused app/input brand color).
+        view.Aura = Add(new View { Size2D = new Size2D(1920, 1080) });
 
-        // Top-left sculptural ambient clock, date and Oslo weather (no corner brand wordmark).
-        var now = DateTime.Now;
-        view.Clock = Text(now.ToString("HH:mm", CultureInfo.InvariantCulture), HomeMargin - 4, 44, 460, 112, 104, White, "Display");
-        view.DateLine = Text(HomeDateLine(now, data), HomeMargin, 160, 980, 38, 25, Fade(.84f));
-
-        // Top-right quick status pills (Row -1, reachable via Up from Bento Row 0).
-        view.HomeVolPill = BuildHomePill("Volum", "quick:volume", "symbol-speaker.png", 1368, 146, 0);
-        view.HomeBrightPill = BuildHomePill("Lys", "quick:brightness", null, 1526, 118, 1);
-        BuildHomePill("Innstillinger", "page:2", "symbol-settings.png", 1656, 176, 2);
-
-        // ---- 3-Zone Architectural Bento Grid ---------------------------------
-        // Zone 1 (Column 0): Two stacked wide HDMI source stage cards.
-        var sources = data.Sources.Select(s => ResolveCard("hdmi:" + s.Id)).Where(c => c != null).Take(2).ToList();
-        var favoriteApps = data.FavoriteKeys.Where(k => k.StartsWith("app:")).Select(ResolveCard).Where(c => c != null).ToList();
-        foreach (var app in library)
+        // 3. Hardware 3D glTF 2.0 PBR Glass Prism (full-scale sculpture without Snoopy;
+        //    refined floating 3D crystal accent in the corner of the Hero stage with Snoopy).
+        string glbPath = Root + "models/m3-prism.glb";
+        if (!ambient.HasMedia)
         {
-            if (favoriteApps.Count >= 8)
-                break;
-            if (!app.Utility && !favoriteApps.Any(c => c.Action == "app:" + app.Id))
-                favoriteApps.Add(ResolveCard("app:" + app.Id));
+            view.Prism3D = new Scene3DPrism(glbPath, 1040, 120, 740, 560);
+            if (view.Prism3D.View != null)
+                Add(view.Prism3D.View);
         }
 
-        int appCursor = 0;
-        var usedActions = new HashSet<string>(StringComparer.Ordinal);
-        for (int row = 0; row < 2; row++)
+        // 4. Proven directional scrims: left protects Hero legibility, right keeps Snoopy vivid!
+        Scrim(0, 0, 1920, 180, false, new[] { 0f, 1f }, new[] { .54f, 0f });
+        Scrim(0, 0, 1080, 1080, true, new[] { 0f, .55f, 1f }, new[] { .62f, .24f, 0f });
+        Scrim(0, 580, 1920, 500, false, new[] { 0f, .42f, 1f }, new[] { 0f, .64f, .96f });
+
+        // 5. Center-Left 3D Tilted Frosted-Glass Hero Spotlight Card
+        var hero = new View
         {
-            int y = row == 0 ? BentoTop0 : BentoTop1;
-            if (row < sources.Count)
-            {
-                BuildBentoSourceCard(sources[row], SrcX, y, SrcW, BentoH, row);
-                usedActions.Add(sources[row].Action);
-            }
-            else if (appCursor < favoriteApps.Count)
-            {
-                var fallbackApp = favoriteApps[appCursor++];
-                BuildBentoAppCard(fallbackApp, SrcX, y, SrcW, BentoH, row, 0, true);
-                usedActions.Add(fallbackApp.Action);
-            }
+            Position = new Position(HeroX + HeroW / 2f, HeroY + HeroH / 2f, 0),
+            Size2D = new Size2D(HeroW, HeroH),
+            PivotPoint = new Position(.5f, .5f, .5f),
+            PositionUsesPivotPoint = true,
+            BackgroundColor = new Color(0.08f, 0.12f, 0.24f, 0.78f),
+            CornerRadius = new Vector4(HeroRadius, HeroRadius, HeroRadius, HeroRadius),
+            BorderlineWidth = 1.5f,
+            BorderlineColor = new Color(0.75f, 0.86f, 1f, 0.30f),
+            BorderlineOffset = -1,
+            BoxShadow = new Shadow(56, new Color(0, 0, 0, .64f), new Vector2(-12, 24), new Vector2(0, 0))
+        };
+        // Subtle 3D spatial perspective tilt (Material 3 Expressive Prism Stage!)
+        try { hero.Orientation = new Rotation(new Radian(0.085f), Vector3.YAxis); } catch { }
+        MaterialExpressive.TryApplyGlassBlur(hero, 28f);
+        Add(hero);
+        view.HeroCard = hero;
+
+        // Subtle diagonal glass top-specular highlight
+        hero.Add(new View
+        {
+            Size2D = new Size2D(HeroW, HeroH / 2),
+            CornerRadius = new Vector4(HeroRadius, HeroRadius, 0, 0),
+            Background = LinearGradientMap(false, new[] { 0f, 1f }, new[] { new Color(1, 1, 1, .11f), Clear })
+        });
+
+        // If Snoopy is present, place a sleek floating 3D PBR crystal accent top-right inside Hero
+        if (ambient.HasMedia)
+        {
+            view.Prism3D = new Scene3DPrism(glbPath, HeroW - 184, 18, 160, 160);
+            if (view.Prism3D.View != null)
+                hero.Add(view.Prism3D.View);
         }
 
-        // Zone 2 (Columns 1..3): 3x2 Favorite Apps Mosaic.
-        var gridApps = new List<RuntimeCard>();
-        while (gridApps.Count < 6 && appCursor < favoriteApps.Count)
+        // Material 3 Expressive scalloped organic badge + Google Material icon
+        var scallop = new ImageView
         {
-            var next = favoriteApps[appCursor++];
-            if (usedActions.Add(next.Action))
-                gridApps.Add(next);
-        }
-        for (int i = 0; i < gridApps.Count; i++)
-        {
-            int row = i / 3, col = 1 + (i % 3);
-            int x = AppX0 + (i % 3) * AppPitch;
-            int y = row == 0 ? BentoTop0 : BentoTop1;
-            BuildBentoAppCard(gridApps[i], x, y, AppW, BentoH, row, col, false);
-        }
+            ResourceUrl = Root + "icons/m3-scallop.svg",
+            Position2D = new Position2D(46, 40),
+            Size2D = new Size2D(46, 46),
+            DesiredWidth = 92,
+            DesiredHeight = 92,
+            Color = new Color(0.50f, 0.72f, 1f, 1f),
+            FittingMode = FittingModeType.ShrinkToFit
+        };
+        hero.Add(scallop);
+        view.HeroScallop = scallop;
 
-        // Zone 3 (Column 4): All Apps (with dynamic 4-app mini preview) & Live Quick Controls.
-        BuildBentoLibraryCard(usedActions);
-        BuildBentoControlsCard();
+        var scallopIcon = MaterialIcon("sports_esports", 12, 12, 22, InkDark);
+        scallop.Add(scallopIcon);
+        view.HeroScallopIcon = scallopIcon;
 
-        // Bottom subtle footer.
-        view.Notice = Text("", HomeMargin, 986, 1744, 30, 20, Alert);
-        view.Detail = Text("", HomeMargin, 1020, 1200, 30, 18, Fade(.46f));
-        view.FooterRight = Text("Tilbake · " + SourceName("hdmi:" + lastSource), 1920 - HomeMargin - 500, 1020, 500, 30, 18, Fade(.46f));
-        view.FooterRight.HorizontalAlignment = HorizontalAlignment.End;
-    }
+        view.HeroKicker = Label("HDMI · Tilkoblet", 106, 46, 520, 34, 19, new Color(0.76f, 0.86f, 1f, 1f), "Semibold");
+        hero.Add(view.HeroKicker);
 
-    TextLabel BuildHomePill(string labelText, string action, string iconAsset, int x, int w, int col)
-    {
-        int y = 58, h = 46, r = 23;
-        var pill = CardView(x, y, w, h, r, PillBg);
-        pill.BorderlineColor = Fade(.15f);
-        pill.BoxShadow = new Shadow(20, new Color(0, 0, 0, .35f), new Vector2(0, 8), new Vector2(0, 0));
-        ImageView icon = null;
-        int textLeft = 0;
-        if (!string.IsNullOrEmpty(iconAsset) && File.Exists(Root + iconAsset))
-        {
-            icon = new ImageView { ResourceUrl = Root + iconAsset, Color = Fade(.86f), Position2D = new Position2D(18, 14), Size2D = new Size2D(18, 18) };
-            pill.Add(icon);
-            textLeft = 42;
-        }
-        var lbl = Label(labelText, textLeft, 0, w - textLeft - (textLeft > 0 ? 12 : 0), h, 18, Fade(.88f), "Semibold");
-        lbl.HorizontalAlignment = textLeft > 0 ? HorizontalAlignment.Begin : HorizontalAlignment.Center;
-        pill.Add(lbl);
-        var ring = AddRing(pill, w, h, r, 6, 3);
+        view.HeroTitle = Label("Quiet Home", 46, 108, 690, 92, 68, White, "Display");
+        hero.Add(view.HeroTitle);
+
+        view.HeroStatusDot = new View { Position2D = new Position2D(48, 222), Size2D = new Size2D(11, 11), BackgroundColor = ConnectedGreen, CornerRadius = new Vector4(6, 6, 6, 6) };
+        hero.Add(view.HeroStatusDot);
+        view.HeroSub = Label("Klar for avspilling", 70, 210, 560, 36, 23, Fade(.84f), "Medium");
+        hero.Add(view.HeroSub);
+
+        // Hero Brand Art Host (bottom-right of Hero Card)
+        view.HeroArtHost = new View { Position2D = new Position2D(HeroW - 220, HeroH - 134), Size2D = new Size2D(176, 98) };
+        hero.Add(view.HeroArtHost);
+
+        // Hero Action Row (Row = -1, reachable via Up from bottom rail!)
+        // Primary Pill CTA + 3 Circular Material 3 Expressive Quick-Control Buttons
+        int ctaW = 296, ctaH = 62, ctaX = 46, ctaY = 306;
+        var ctaCard = CardView(ctaX, ctaY, ctaW, ctaH, 31, White, hero);
+        ctaCard.BorderlineWidth = 0;
+        var ctaIcon = MaterialIcon("play_arrow", 26, 19, 24, InkDark);
+        ctaCard.Add(ctaIcon);
+        var ctaLabel = Label("Åpne", 56, 0, ctaW - 76, ctaH, 21, InkDark, "Semibold");
+        ctaCard.Add(ctaLabel);
+        var ctaRing = AddRing(ctaCard, ctaW, ctaH, 31, 6, 3);
+        view.HeroCta = ctaCard;
+        view.HeroCtaIcon = ctaIcon;
+        view.HeroCtaLabel = ctaLabel;
         building.Slots.Add(new Slot
         {
-            Card = pill,
+            Card = ctaCard,
+            FocusRing = ctaRing,
+            Icon = ctaIcon,
+            Label = ctaLabel,
+            Name = "Start valgt",
+            Action = "hero:primary",
+            Description = "Åpne eller bytt til valgt kort",
+            HeroAction = true,
+            Row = -1,
+            Col = 0,
+            X = ctaX,
+            Y = ctaY,
+            W = ctaW,
+            H = ctaH,
+            Page = 0
+        });
+
+        BuildHeroCircleButton(hero, "Volum", "quick:volume", "volume_up", ctaX + ctaW + 18, ctaY, 1);
+        BuildHeroCircleButton(hero, "Lysstyrke", "quick:brightness", "light_mode", ctaX + ctaW + 18 + 76, ctaY, 2);
+        BuildHeroCircleButton(hero, "Innstillinger", "page:2", "settings", ctaX + ctaW + 18 + 152, ctaY, 3);
+
+        // 6. Bottom Material 3 Expressive Spring Rail (Row = 0)
+        Text("Innganger og favoritter", Margin, 696, 560, 34, 22, Fade(.86f), "Semibold");
+
+        var railViewport = Add(new View { Position2D = new Position2D(0, RailY - 30), Size2D = new Size2D(1920, 270) });
+        var railContainer = new View { Position2D = new Position2D(0, 0), Size2D = new Size2D(4800, 270) };
+        railViewport.Add(railContainer);
+        view.RailContainer = railContainer;
+
+        var items = BuildHomeRailItems();
+        int cursorX = Margin;
+        for (int i = 0; i < items.Count; i++)
+        {
+            var entry = items[i];
+            bool isCircle = entry.AllApps;
+            int w = isCircle ? CircleSize : RailCardW;
+            int h = isCircle ? CircleSize : RailCardH;
+            int r = isCircle ? CircleSize / 2 : RailRadius;
+            int localY = 30;
+            var palette = MaterialExpressive.FromBrand(entry.Action, entry.App?.Id, entry.App?.Background);
+
+            // Colored ambient underglow behind card (only visible on focus)
+            var underglow = new View
+            {
+                Position2D = new Position2D(cursorX + 16, localY + h - 18),
+                Size2D = new Size2D(w - 32, 26),
+                BackgroundColor = palette.FocusGlow,
+                CornerRadius = new Vector4(13, 13, 13, 13),
+                Opacity = 0
+            };
+            railContainer.Add(underglow);
+
+            Color bg = isCircle ? GlassPill : entry.App != null ? HexColor(entry.App.Background) : GlassTile;
+            var card = CardView(cursorX, localY, w, h, r, bg, railContainer, glass: isCircle);
+
+            if (isCircle)
+            {
+                card.Add(MaterialIcon("apps", w / 2 - 18, 38, 36, White));
+                var cntLbl = Label(entry.Name, 8, 84, w - 16, 28, 17, Fade(.90f), "Semibold");
+                cntLbl.HorizontalAlignment = HorizontalAlignment.Center;
+                card.Add(cntLbl);
+            }
+            else if (entry.Source && entry.App != null && entry.App.Asset == "brands/playstation5.svg")
+            {
+                card.Add(new ImageView { ResourceUrl = Root + "brands/source-playstation-bg.svg", Size2D = new Size2D(w, h), CornerRadius = new Vector4(r, r, r, r) });
+                AddBrandImage(card, "brands/playstation.svg", 32, h / 2 - 20, 40, 40);
+                AddBrandImage(card, "brands/playstation5.svg", 84, h / 2 - 14, 128, 29);
+            }
+            else if (entry.Source && entry.App != null && entry.App.Asset == "brands/appletv.svg")
+            {
+                AddBrandImage(card, "brands/appletv.svg", w / 2 - 58, h / 2 - 58, 116, 116);
+            }
+            else if (entry.Source)
+            {
+                card.Add(MaterialIcon("settings_input_hdmi", w / 2 - 24, h / 2 - 24, 48, White));
+            }
+            else if (entry.App != null)
+            {
+                AddAppArtwork(card, entry.App, w, h, r);
+            }
+            else
+            {
+                var fallback = Label(entry.Name, 16, 0, w - 32, h, 24, White, "Semibold");
+                fallback.HorizontalAlignment = HorizontalAlignment.Center;
+                card.Add(fallback);
+            }
+
+            // Specular subtle top glass sheen on rail cards
+            card.Add(new View
+            {
+                Size2D = new Size2D(w, h / 2),
+                CornerRadius = new Vector4(r, r, 0, 0),
+                Background = LinearGradientMap(false, new[] { 0f, 1f }, new[] { new Color(1, 1, 1, .12f), Clear })
+            });
+
+            if (entry.Source)
+            {
+                card.Add(new View
+                {
+                    Position2D = new Position2D(w - 24, 16),
+                    Size2D = new Size2D(10, 10),
+                    BackgroundColor = entry.Connected ? ConnectedGreen : Fade(.30f),
+                    CornerRadius = new Vector4(5, 5, 5, 5)
+                });
+            }
+
+            var ring = AddRing(card, w, h, r, 8, 4);
+            int labelY = localY + h + 18;
+            TextLabel lbl = null;
+            if (!isCircle)
+            {
+                lbl = Label(entry.Name, cursorX - 8, labelY, w + 16, 30, 19, Fade(.60f), "Medium");
+                lbl.HorizontalAlignment = HorizontalAlignment.Center;
+                railContainer.Add(lbl);
+            }
+
+            string kicker = entry.AllApps ? "Appbibliotek · " + library.Count(a => !a.Utility) + " apper"
+                : entry.Source ? "HDMI " + entry.Port + " · " + (entry.Connected ? "Tilkoblet" : "Hvilemodus")
+                : "Strømming · Favoritt";
+            string ctaText = entry.AllApps ? "Utforsk alle apper"
+                : entry.Source ? "Bytt til HDMI " + entry.Port
+                : "Åpne " + entry.Name;
+
+            building.Slots.Add(new Slot
+            {
+                Card = card,
+                FocusRing = ring,
+                Underglow = underglow,
+                Label = lbl,
+                Entry = entry,
+                Palette = palette,
+                Name = entry.Name,
+                Action = entry.Action,
+                Description = entry.Description,
+                Kicker = kicker,
+                CtaText = ctaText,
+                Source = entry.Source,
+                Connected = entry.Connected,
+                Circle = isCircle,
+                Row = 0,
+                Col = i,
+                X = cursorX,
+                Y = localY,
+                W = w,
+                H = h,
+                Page = 0,
+                LabelY = labelY
+            });
+            cursorX += w + RailGap;
+        }
+    }
+
+    void BuildHeroCircleButton(View hero, string name, string action, string iconName, int x, int y, int col)
+    {
+        int s = 62;
+        var btn = CardView(x, y, s, s, 31, new Color(1, 1, 1, .12f), hero);
+        btn.BorderlineColor = Fade(.24f);
+        var ic = MaterialIcon(iconName, 19, 19, 24, White);
+        btn.Add(ic);
+        var ring = AddRing(btn, s, s, 31, 6, 3);
+        building.Slots.Add(new Slot
+        {
+            Card = btn,
             FocusRing = ring,
-            Icon = icon,
-            Label = lbl,
-            Name = labelText,
+            Icon = ic,
+            Name = name,
             Action = action,
             Description = action == "page:2" ? "Åpne hurtiginnstillinger" : action == "quick:volume" ? "Juster TV-volum" : "Juster lysstyrke",
-            Tint = DefaultTint,
-            Pill = true,
+            Circle = true,
+            HeroAction = true,
             Row = -1,
             Col = col,
             X = x,
             Y = y,
-            W = w,
-            H = h,
-            Page = 0
-        });
-        return lbl;
-    }
-
-    void BuildBentoSourceCard(RuntimeCard entry, int x, int y, int w, int h, int row)
-    {
-        Color bg = entry.App != null ? HexColor(entry.App.Background) : Surface;
-        var card = CardView(x, y, w, h, BentoRadius, bg);
-        if (entry.App != null && entry.App.Asset == "brands/playstation5.svg")
-        {
-            card.Add(new ImageView { ResourceUrl = Root + "brands/source-playstation-bg.svg", Size2D = new Size2D(w, h), CornerRadius = new Vector4(BentoRadius, BentoRadius, BentoRadius, BentoRadius) });
-            AddBrandImage(card, "brands/playstation.svg", 28, h / 2 - 21, 42, 42);
-            AddBrandImage(card, "brands/playstation5.svg", 84, h / 2 - 14, 116, 29);
-        }
-        else if (entry.App != null && entry.App.Asset == "brands/appletv.svg")
-        {
-            AddBrandImage(card, "brands/appletv.svg", 28, h / 2 - 58, 116, 116);
-        }
-        else
-        {
-            card.Add(new ImageView { ResourceUrl = Root + "symbol-hdmi.png", Color = Fade(.80f), Position2D = new Position2D(32, h / 2 - 20), Size2D = new Size2D(28, 40) });
-        }
-        var title = Label(entry.Name, w - 256, 56, 228, 36, 24, White, "Semibold");
-        title.HorizontalAlignment = HorizontalAlignment.End;
-        card.Add(title);
-        string status = "HDMI " + entry.Port + " · " + (entry.Connected ? "Tilkoblet" : "Hvilemodus");
-        var sub = Label(status, w - 246, 98, 218, 26, 16, Fade(.80f));
-        sub.HorizontalAlignment = HorizontalAlignment.End;
-        card.Add(sub);
-        // Live status dot neatly placed at top-right corner of the source card.
-        card.Add(new View { Position2D = new Position2D(w - 22, 16), Size2D = new Size2D(9, 9), BackgroundColor = entry.Connected ? ConnectedGreen : Fade(.30f), CornerRadius = new Vector4(5, 5, 5, 5) });
-        var ring = AddRing(card, w, h, BentoRadius);
-        building.Slots.Add(new Slot
-        {
-            Card = card,
-            FocusRing = ring,
-            Name = entry.Name,
-            Action = entry.Action,
-            Description = status + " · OK bytter inngang",
-            Tint = CardTint(entry),
-            Source = true,
-            Connected = entry.Connected,
-            Wide = true,
-            Row = row,
-            Col = 0,
-            X = x,
-            Y = y,
-            W = w,
-            H = h,
+            W = s,
+            H = s,
             Page = 0
         });
     }
 
-    void BuildBentoAppCard(RuntimeCard entry, int x, int y, int w, int h, int row, int col, bool wide)
+    List<RuntimeCard> BuildHomeRailItems()
     {
-        Color bg = entry.App != null ? HexColor(entry.App.Background) : Surface;
-        var card = CardView(x, y, w, h, BentoRadius, bg);
-        if (entry.App != null)
-            AddAppArtwork(card, entry.App, w, h);
-        else
+        var list = new List<RuntimeCard>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        // Active/connected HDMI inputs first (matches Konsept 1 spotlight!)
+        foreach (var src in data.Sources.OrderByDescending(s => s.Id == lastSource).ThenByDescending(s => s.Connected))
         {
-            var lbl = Label(entry.Name, 18, 0, w - 36, h, 26, White, "Semibold");
-            lbl.HorizontalAlignment = HorizontalAlignment.Center;
-            card.Add(lbl);
+            var card = ResolveCard("hdmi:" + src.Id);
+            if (card != null && seen.Add(card.Action))
+                list.Add(card);
         }
-        var ring = AddRing(card, w, h, BentoRadius);
-        building.Slots.Add(new Slot
+        foreach (var key in data.FavoriteKeys)
         {
-            Card = card,
-            FocusRing = ring,
-            Name = entry.Name,
-            Action = entry.Action,
-            Description = entry.Description + " · OK åpner · Hold OK for favoritter",
-            Tint = CardTint(entry),
-            Wide = wide,
-            Row = row,
-            Col = col,
-            X = x,
-            Y = y,
-            W = w,
-            H = h,
-            Page = 0
-        });
-    }
-
-    void BuildBentoLibraryCard(HashSet<string> shownOnBento)
-    {
-        int x = UtilX, y = BentoTop0, w = UtilW, h = BentoH;
-        var card = CardView(x, y, w, h, BentoRadius, BentoUtil);
-        card.Add(Label("Appbibliotek", 26, 20, w - 80, 26, 18, Fade(.60f)));
-        if (File.Exists(Root + "symbol-apps.png"))
-            card.Add(new ImageView { ResourceUrl = Root + "symbol-apps.png", Color = Fade(.55f), Position2D = new Position2D(w - 46, 22), Size2D = new Size2D(20, 20) });
-        int total = library.Count(app => !app.Utility);
-        card.Add(Label("Alle apper", 26, 56, w - 52, 44, 34, White, "Display"));
-        card.Add(Label(total == 1 ? "1 installert på TV-en" : total + " installert på TV-en", 26, 102, w - 52, 24, 16, Fade(.54f)));
-        // Dynamic 4-app mini preview badges for installed apps beyond the 6 Bento tiles.
-        var extraApps = library.Where(a => !a.Utility && !shownOnBento.Contains("app:" + a.Id)).Take(4).ToList();
-        if (extraApps.Count == 0)
-            extraApps = library.Where(a => !a.Utility).Take(4).ToList();
-        for (int i = 0; i < extraApps.Count; i++)
+            if (list.Count >= 10)
+                break;
+            if (!key.StartsWith("app:"))
+                continue;
+            var card = ResolveCard(key);
+            if (card != null && seen.Add(card.Action))
+                list.Add(card);
+        }
+        foreach (var app in library)
         {
-            var app = extraApps[i];
-            int bx = 26 + i * 52, by = h - 46;
-            var badge = new View
+            if (list.Count >= 8)
+                break;
+            if (!app.Utility && seen.Add("app:" + app.Id))
             {
-                Position2D = new Position2D(bx, by),
-                Size2D = new Size2D(44, 28),
-                BackgroundColor = HexColor(app.Background),
-                CornerRadius = new Vector4(7, 7, 7, 7),
-                BorderlineWidth = 1,
-                BorderlineColor = Fade(.15f),
-                BorderlineOffset = -1
-            };
-            if (!string.IsNullOrWhiteSpace(app.Asset))
-                badge.Add(new ImageView { ResourceUrl = Root + app.Asset, Position2D = new Position2D(6, 5), Size2D = new Size2D(32, 18), DesiredWidth = 64, DesiredHeight = 36, FittingMode = FittingModeType.ShrinkToFit, SamplingMode = SamplingModeType.BoxThenLanczos });
-            else
-            {
-                var ch = Label(app.Name.Length > 0 ? app.Name.Substring(0, 1) : "•", 0, 0, 44, 28, 13, White, "Semibold");
-                ch.HorizontalAlignment = HorizontalAlignment.Center;
-                badge.Add(ch);
+                var card = ResolveCard("app:" + app.Id);
+                if (card != null)
+                    list.Add(card);
             }
-            card.Add(badge);
         }
-        var ring = AddRing(card, w, h, BentoRadius);
-        building.Slots.Add(new Slot
+        int total = library.Count(a => !a.Utility);
+        list.Add(new RuntimeCard
         {
-            Card = card,
-            FocusRing = ring,
-            Name = "Alle apper",
+            Name = total + " apper",
             Action = "page:1",
-            Description = total + " installerte apper · OK utforsker biblioteket",
-            Tint = DefaultTint,
-            Wide = true,
-            Row = 0,
-            Col = 4,
-            X = x,
-            Y = y,
-            W = w,
-            H = h,
-            Page = 0
+            Description = "Utforsk alle " + total + " installerte apper på TV-en",
+            AllApps = true
         });
+        return list;
     }
 
-    void BuildBentoControlsCard()
+    void UpdateHeroSpotlight(Slot railSlot, bool animate)
     {
-        int x = UtilX, y = BentoTop1, w = UtilW, h = BentoH;
-        var card = CardView(x, y, w, h, BentoRadius, BentoUtil);
-        card.Add(Label("Hurtigkontroller", 26, 20, w - 80, 26, 18, Fade(.60f)));
-        if (File.Exists(Root + "symbol-settings.png"))
-            card.Add(new ImageView { ResourceUrl = Root + "symbol-settings.png", Color = Fade(.55f), Position2D = new Position2D(w - 46, 22), Size2D = new Size2D(20, 20) });
-        var title = Label("Volum", 26, 62, w - 52, 44, 34, White, "Display");
-        card.Add(title);
-        var sub = Label("Lysstyrke og spillmodus", 26, 108, w - 52, 24, 16, Fade(.54f));
-        card.Add(sub);
-        card.Add(new View { Position2D = new Position2D(26, h - 32), Size2D = new Size2D(MiniBarW, 7), BackgroundColor = Fade(.14f), CornerRadius = new Vector4(4, 4, 4, 4) });
-        var fill = new View { Position2D = new Position2D(26, h - 32), Size2D = new Size2D(0, 7), BackgroundColor = EditAccent, CornerRadius = new Vector4(4, 4, 4, 4), Opacity = 0 };
-        card.Add(fill);
-        building.HomeCtrlTitle = title;
-        building.HomeCtrlSub = sub;
-        building.HomeVolBar = fill;
-        var ring = AddRing(card, w, h, BentoRadius);
-        building.Slots.Add(new Slot
-        {
-            Card = card,
-            FocusRing = ring,
-            Name = "Hurtigkontroller",
-            Action = "page:2",
-            Description = "Volum, lysstyrke, spillmodus og nettverk · OK åpner",
-            Tint = DefaultTint,
-            Wide = true,
-            Row = 1,
-            Col = 4,
-            X = x,
-            Y = y,
-            W = w,
-            H = h,
-            Page = 0
-        });
-    }
+        if (shown == null || shown.Page != 0 || railSlot == null || railSlot.Row != 0)
+            return;
+        var pal = railSlot.Palette ?? MaterialExpressive.FromBrand(railSlot.Action, railSlot.Entry?.App?.Id, railSlot.Entry?.App?.Background);
+        SetText(shown.HeroKicker, railSlot.Kicker);
+        SetText(shown.HeroTitle, railSlot.Entry != null && railSlot.Entry.AllApps ? "Alle apper" : railSlot.Name);
+        string sub = railSlot.Entry != null && railSlot.Entry.AllApps
+            ? railSlot.Description
+            : railSlot.Source
+                ? (railSlot.Connected ? "Tilkoblet og klar · Klar på HDMI " + railSlot.Entry.Port : "Hvilemodus · Slå på enheten på HDMI " + railSlot.Entry.Port)
+                : railSlot.Description + " · Hold OK for favoritter";
+        SetText(shown.HeroSub, sub);
+        SetText(shown.HeroCtaLabel, railSlot.CtaText);
 
-    // ---- Frameless Google TV / Material 3 Subpage Top Bar --------------------
-    void BuildSubChrome()
-    {
-        string[] nav = { "Hjem", "Apper", "Innstillinger" };
-        var pageTabs = new TextLabel[3];
-        int cursor = SubMargin;
-        for (int i = 0; i < 3; i++)
+        if (shown.HeroStatusDot != null)
+            shown.HeroStatusDot.BackgroundColor = railSlot.Source ? (railSlot.Connected ? ConnectedGreen : Fade(.35f)) : pal.Primary;
+        if (shown.HeroScallop != null)
+            shown.HeroScallop.Color = pal.Primary;
+        if (shown.HeroScallopIcon != null)
         {
-            bool active = i == page;
-            pageTabs[i] = Text(nav[i], cursor, 48, SubTabWidths[i], 48, 23, active ? White : Fade(.56f), active ? "Semibold" : "Medium");
-            pageTabs[i].HorizontalAlignment = HorizontalAlignment.Center;
-            pageTabs[i].CornerRadius = new Vector4(24, 24, 24, 24);
-            pageTabs[i].BackgroundColor = active ? Fade(.14f) : Clear;
-            cursor += SubTabWidths[i] + 10;
+            string iconName = railSlot.Entry != null && railSlot.Entry.AllApps ? "apps"
+                : railSlot.Source && (railSlot.Name.ToLowerInvariant().Contains("playstation") || railSlot.Name.ToLowerInvariant().Contains("ps5")) ? "sports_esports"
+                : railSlot.Source ? "settings_input_hdmi"
+                : "tv";
+            string path = Root + "icons/m3-" + iconName + ".svg";
+            if (File.Exists(path))
+                shown.HeroScallopIcon.ResourceUrl = path;
         }
-        building.Tabs = pageTabs;
-        var now = DateTime.Now;
-        building.Clock = Text(now.ToString("HH:mm", CultureInfo.InvariantCulture), 1920 - SubMargin - 130, 44, 130, 52, 36, White, "Semibold");
-        building.Clock.HorizontalAlignment = HorizontalAlignment.End;
-        building.DateLine = Text(SubDateLine(now, data), 1920 - SubMargin - 146 - 460, 54, 460, 36, 21, Fade(.68f));
-        building.DateLine.HorizontalAlignment = HorizontalAlignment.End;
-        building.Notice = Text("", SubMargin, 974, 1728, 30, 20, Alert);
-        building.Detail = Text("", SubMargin, 1012, 1140, 32, 19, Fade(.46f));
-        string hint = page == 2
-            ? "Tilbake til Hjem"
-            : AppLibrary.PageCount(library.Count) <= 1
-                ? "OK for å åpne · Tilbake til Hjem"
-                : libraryPage + 1 < AppLibrary.PageCount(library.Count)
-                    ? "Ned for flere apper · Tilbake til Hjem"
-                    : "Opp for forrige side · Tilbake til Hjem";
-        building.FooterRight = Text(hint, 1920 - SubMargin - 580, 1012, 580, 32, 19, Fade(.46f));
-        building.FooterRight.HorizontalAlignment = HorizontalAlignment.End;
+        if (shown.HeroKicker != null)
+            shown.HeroKicker.TextColor = pal.OnPrimaryContainer;
+        if (shown.HeroCard != null)
+        {
+            shown.HeroCard.BackgroundColor = pal.HeroSurface;
+            shown.HeroCard.BorderlineColor = pal.HeroBorder;
+        }
+        if (shown.Aura != null)
+        {
+            shown.Aura.Background = LinearGradientMap(true, new[] { 0f, .48f, 1f }, new[] { pal.AuraStrong, pal.AuraSoft, Clear });
+        }
+        shown.Prism3D?.SetTint(pal);
+
+        // Update Hero bottom-right brand badge
+        if (shown.HeroArtHost != null)
+        {
+            while (shown.HeroArtHost.ChildCount > 0)
+            {
+                var child = shown.HeroArtHost.GetChildAt(0);
+                shown.HeroArtHost.Remove(child);
+                child.Dispose();
+            }
+            var app = railSlot.Entry?.App;
+            if (app != null && app.Asset == "brands/playstation5.svg")
+            {
+                AddBrandImage(shown.HeroArtHost, "brands/playstation.svg", 108, 4, 54, 54);
+                AddBrandImage(shown.HeroArtHost, "brands/playstation5.svg", 26, 62, 140, 34);
+            }
+            else if (app != null && !string.IsNullOrWhiteSpace(app.Asset) && File.Exists(Root + app.Asset))
+            {
+                shown.HeroArtHost.Add(new ImageView
+                {
+                    ResourceUrl = Root + app.Asset,
+                    Position2D = new Position2D(16, 12),
+                    Size2D = new Size2D(150, 76),
+                    DesiredWidth = 300,
+                    DesiredHeight = 152,
+                    FittingMode = FittingModeType.ShrinkToFit,
+                    SamplingMode = SamplingModeType.BoxThenLanczos
+                });
+            }
+        }
+
+        // Subtle Material 3 Expressive 3D breathing pulse on Hero Card when switching focus
+        if (animate && shown.HeroCard != null)
+        {
+            StopHeroAnimation();
+            heroAnimation = new Animation(320)
+            {
+                EndAction = Animation.EndActions.StopFinal,
+                DefaultAlphaFunction = MaterialExpressive.ExpressiveSpring()
+            };
+            try
+            {
+                var kf = new KeyFrames();
+                kf.Add(0f, new Vector3(0.985f, 0.985f, 1f));
+                kf.Add(1f, new Vector3(1f, 1f, 1f));
+                heroAnimation.AnimateBetween(shown.HeroCard, "Scale", kf);
+                heroAnimation.Play();
+            }
+            catch { }
+        }
     }
 
-    // ---- Apps ----------------------------------------------------------------
+    // ---- Apps (5x3 Grid with Material 3 Expressive Cards) --------------------
     void BuildLibrary()
     {
         int total = library.Count(app => !app.Utility);
-        Text("Apper", SubMargin, 140, 200, 44, 34, White, "Semibold");
-        Text(total == 1 ? "1 installert" : total + " installert", 214, 148, 360, 34, 22, Fade(.48f));
+        Text("Apper", Margin, 144, 220, 44, 36, White, "Display");
+        Text(total == 1 ? "1 installert" : total + " installert", 204, 152, 360, 34, 22, Fade(.52f), "Medium");
         if (library.Count == 0)
         {
-            Text("Fant ingen installerte apper.", SubMargin, 320, 1500, 70, 32, White);
+            Text("Fant ingen installerte apper.", Margin, 320, 1500, 70, 32, White, "Medium");
             return;
         }
         int pageCount = AppLibrary.PageCount(library.Count);
         libraryPage = Math.Clamp(libraryPage, 0, pageCount - 1);
         if (pageCount > 1)
         {
-            int dotsWidth = (pageCount - 1) * 15 + 22;
-            var pageLabel = Text("Side " + (libraryPage + 1) + " av " + pageCount, 1920 - SubMargin - dotsWidth - 14 - 240, 148, 240, 34, 21, Fade(.52f));
+            int dotsWidth = (pageCount - 1) * 15 + 24;
+            var pageLabel = Text("Side " + (libraryPage + 1) + " av " + pageCount, 1920 - Margin - dotsWidth - 14 - 240, 152, 240, 34, 21, Fade(.56f), "Medium");
             pageLabel.HorizontalAlignment = HorizontalAlignment.End;
-            int dotX = 1920 - SubMargin - dotsWidth;
+            int dotX = 1920 - Margin - dotsWidth;
             for (int p = 0; p < pageCount; p++)
             {
-                int w = p == libraryPage ? 22 : 8;
-                Panel(dotX, 161, w, 8, p == libraryPage ? White : Fade(.22f), 4);
+                int w = p == libraryPage ? 24 : 8;
+                Panel(dotX, 165, w, 8, p == libraryPage ? White : Fade(.22f), 4);
                 dotX += w + 7;
             }
         }
@@ -1234,13 +1473,13 @@ public sealed class QuietHome : NUIApplication
         for (int i = 0; i < count; i++)
         {
             var app = library[start + i];
-            int x = SubMargin + (i % AppLibrary.Columns) * GridPitchX;
+            int x = 96 + (i % AppLibrary.Columns) * GridPitchX;
             int y = GridTop + (i / AppLibrary.Columns) * GridPitchY;
             var card = CardView(x, y, GridCardW, GridCardH, GridRadius, HexColor(app.Background));
-            AddAppArtwork(card, app, GridCardW, GridCardH);
+            AddAppArtwork(card, app, GridCardW, GridCardH, GridRadius);
             var ring = AddRing(card, GridCardW, GridCardH, GridRadius);
             int labelY = y + GridCardH + 18;
-            var label = Text(app.Name, x, labelY, GridCardW, 34, 22, Fade(.58f));
+            var label = Text(app.Name, x, labelY, GridCardW, 34, 22, Fade(.60f), "Medium");
             building.Slots.Add(new Slot
             {
                 Card = card,
@@ -1261,47 +1500,50 @@ public sealed class QuietHome : NUIApplication
         }
     }
 
-    // ---- Quick Settings ------------------------------------------------------
+    // ---- Quick Settings (4x2 Google Material 3 Expressive Frosted Glass Tiles) -
     void BuildSettings()
     {
-        Text("Hurtiginnstillinger", SubMargin, 140, 360, 44, 34, White, "Semibold");
-        Text("Daglige TV-kontroller", 420, 148, 500, 34, 22, Fade(.48f));
+        Text("Hurtiginnstillinger", Margin, 144, 420, 44, 36, White, "Display");
+        Text("Daglige TV-kontroller", 446, 152, 500, 34, 22, Fade(.52f), "Medium");
         RefreshSettings();
-        SettingsTile("Volum", "volume", "OK · venstre / høyre justerer", 0, 0, bar: true, dot: false, icon: null);
-        SettingsTile("Lysstyrke", "brightness", "OK · venstre / høyre justerer", 1, 0, bar: true, dot: false, icon: null);
-        SettingsTile("Spillmodus", "game-mode", "Trykk OK for å slå på eller av", 2, 0, bar: false, dot: true, icon: null);
-        SettingsTile("Innsovning", "sleeptimer", "Trykk OK for å endre tiden", 3, 0, bar: false, dot: true, icon: null);
-        SettingsTile("Lyd", "mute", "Trykk OK for å dempe lyden", 0, 1, bar: false, dot: true, icon: null);
-        SettingsTile("Kontrollere", "controllers", "DualSense · hold PS + Create", 1, 1, bar: false, dot: false, icon: "symbol-gamepad.png");
-        SettingsTile("Nettverk", "network", "Wi-Fi og nettverksoppsett", 2, 1, bar: false, dot: false, icon: null);
-        SettingsTile("Avansert", "app:org.tizen.menu", "Samsungs fullstendige meny", 3, 1, bar: false, dot: false, icon: "symbol-tv_settings.png");
+        SettingsTile("Volum", "volume", "OK · venstre / høyre justerer", 0, 0, bar: true, dot: false, icon: "volume_up");
+        SettingsTile("Lysstyrke", "brightness", "OK · venstre / høyre justerer", 1, 0, bar: true, dot: false, icon: "light_mode");
+        SettingsTile("Spillmodus", "game-mode", "Trykk OK for å slå på eller av", 2, 0, bar: false, dot: true, icon: "sports_esports");
+        SettingsTile("Innsovning", "sleeptimer", "Trykk OK for å endre tiden", 3, 0, bar: false, dot: true, icon: "bedtime");
+        SettingsTile("Lyd", "mute", "Trykk OK for å dempe lyden", 0, 1, bar: false, dot: true, icon: "volume_off");
+        SettingsTile("Kontrollere", "controllers", "DualSense · hold PS + Create", 1, 1, bar: false, dot: false, icon: "sports_esports");
+        SettingsTile("Nettverk", "network", "Wi-Fi og nettverksoppsett", 2, 1, bar: false, dot: false, icon: "wifi");
+        SettingsTile("Avansert", "app:org.tizen.menu", "Samsungs fullstendige meny", 3, 1, bar: false, dot: false, icon: "tune");
     }
 
     void SettingsTile(string name, string action, string description, int column, int row, bool bar, bool dot, string icon)
     {
-        int x = SubMargin + column * TilePitchX, y = TileTop + row * TilePitchY;
-        var card = CardView(x, y, TileW, TileH, TileRadius, TileSurface);
-        card.Add(Label(name, 28, 28, TileW - 88, 34, 23, Fade(.60f)));
+        int x = 96 + column * TilePitchX, y = TileTop + row * TilePitchY;
+        var card = CardView(x, y, TileW, TileH, TileRadius, GlassTile, glass: true);
+        card.Add(Label(name, 28, 28, TileW - 96, 34, 23, Fade(.68f), "Semibold"));
         View statusDot = null;
         if (dot)
         {
-            statusDot = new View { Position2D = new Position2D(TileW - 38, 36), Size2D = new Size2D(10, 10), BackgroundColor = Fade(.22f), CornerRadius = new Vector4(5, 5, 5, 5) };
+            statusDot = new View { Position2D = new Position2D(TileW - 38, 36), Size2D = new Size2D(11, 11), BackgroundColor = Fade(.24f), CornerRadius = new Vector4(6, 6, 6, 6) };
             card.Add(statusDot);
         }
-        else if (!string.IsNullOrEmpty(icon) && File.Exists(Root + icon))
+        else if (!string.IsNullOrEmpty(icon))
         {
-            card.Add(new ImageView { ResourceUrl = Root + icon, Color = Fade(.42f), Position2D = new Position2D(TileW - 54, 28), Size2D = new Size2D(26, 26) });
+            card.Add(MaterialIcon(icon, TileW - 56, 28, 28, Fade(.56f)));
         }
-        var value = Label("", 28, 126, TileW - 56, 68, 52, White, "Display");
+        var value = Label("", 28, 116, TileW - 56, 68, 54, White, "Display");
         card.Add(value);
-        View fill = null;
+        View fill = null, thumb = null;
         if (bar)
         {
-            card.Add(new View { Position2D = new Position2D(28, TileH - 66), Size2D = new Size2D(BarWidth, 8), BackgroundColor = Fade(.14f), CornerRadius = new Vector4(4, 4, 4, 4) });
-            fill = new View { Position2D = new Position2D(28, TileH - 66), Size2D = new Size2D(0, 8), BackgroundColor = White, CornerRadius = new Vector4(4, 4, 4, 4), Opacity = 0 };
+            // Material 3 Expressive thick rounded track + vertical pill thumb handle
+            card.Add(new View { Position2D = new Position2D(28, TileH - 72), Size2D = new Size2D(BarWidth, 12), BackgroundColor = Fade(.16f), CornerRadius = new Vector4(6, 6, 6, 6) });
+            fill = new View { Position2D = new Position2D(28, TileH - 72), Size2D = new Size2D(0, 12), BackgroundColor = White, CornerRadius = new Vector4(6, 6, 6, 6), Opacity = 0 };
             card.Add(fill);
+            thumb = new View { Position2D = new Position2D(28, TileH - 78), Size2D = new Size2D(8, 24), BackgroundColor = White, CornerRadius = new Vector4(4, 4, 4, 4), Opacity = 0 };
+            card.Add(thumb);
         }
-        card.Add(Label(description, 28, TileH - 52, TileW - 56, 30, 19, Fade(.44f)));
+        card.Add(Label(description, 28, TileH - 46, TileW - 56, 28, 18, Fade(.48f), "Medium"));
         var ring = AddRing(card, TileW, TileH, TileRadius);
         building.Slots.Add(new Slot
         {
@@ -1309,6 +1551,7 @@ public sealed class QuietHome : NUIApplication
             FocusRing = ring,
             Value = value,
             Bar = fill,
+            Thumb = thumb,
             StatusDot = statusDot,
             Name = name,
             Action = action,
@@ -1323,14 +1566,21 @@ public sealed class QuietHome : NUIApplication
         });
     }
 
-    void SetBar(View bar, double fraction, bool activeEdit)
+    void SetBar(View bar, View thumb, double fraction, bool activeEdit)
     {
         if (bar == null)
             return;
         fraction = double.IsFinite(fraction) ? Math.Clamp(fraction, 0, 1) : 0;
-        bar.Size2D = new Size2D((int)Math.Round(BarWidth * fraction), 8);
+        int w = (int)Math.Round(BarWidth * fraction);
+        bar.Size2D = new Size2D(w, 12);
         bar.BackgroundColor = activeEdit ? EditAccent : White;
         bar.Opacity = fraction > 0 ? 1 : 0;
+        if (thumb != null)
+        {
+            thumb.Position2D = new Position2D(28 + Math.Clamp(w - 4, 0, BarWidth - 8), TileH - 78);
+            thumb.BackgroundColor = activeEdit ? EditAccent : White;
+            thumb.Opacity = 1;
+        }
     }
 
     void UpdateSettingsValues()
@@ -1342,32 +1592,32 @@ public sealed class QuietHome : NUIApplication
             var slot = slots[i];
             bool isFocused = area != 0 && selected == i;
             bool isEditing = editing == slot.Action;
-            slot.Card.BackgroundColor = isEditing ? TileEdit : isFocused ? TileFocus : TileSurface;
+            slot.Card.BackgroundColor = isEditing ? GlassTileEdit : isFocused ? GlassTileFocus : GlassTile;
             switch (slot.Action)
             {
                 case "volume":
                     SetText(slot.Value, currentVolume < 0 ? "Utilgjengelig" : currentVolume.ToString(CultureInfo.InvariantCulture));
-                    SetBar(slot.Bar, currentVolume / 100.0, isEditing);
+                    SetBar(slot.Bar, slot.Thumb, currentVolume / 100.0, isEditing);
                     break;
                 case "brightness":
                     bool numeric = double.TryParse(SettingValue("brightness"), NumberStyles.Float, CultureInfo.InvariantCulture, out var level);
                     SetText(slot.Value, numeric ? level.ToString("0", CultureInfo.InvariantCulture) : SettingName("brightness"));
-                    SetBar(slot.Bar, numeric && brightnessMax > brightnessMin ? (level - brightnessMin) / (brightnessMax - brightnessMin) : 0, isEditing);
+                    SetBar(slot.Bar, slot.Thumb, numeric && brightnessMax > brightnessMin ? (level - brightnessMin) / (brightnessMax - brightnessMin) : 0, isEditing);
                     break;
                 case "game-mode":
                     SetText(slot.Value, SettingName("game-mode"));
                     if (slot.StatusDot != null)
-                        slot.StatusDot.BackgroundColor = SettingValue("game-mode") == "1" ? ConnectedGreen : Fade(.22f);
+                        slot.StatusDot.BackgroundColor = SettingValue("game-mode") == "1" ? ConnectedGreen : Fade(.24f);
                     break;
                 case "sleeptimer":
                     SetText(slot.Value, SettingName("sleeptimer"));
                     if (slot.StatusDot != null)
-                        slot.StatusDot.BackgroundColor = !string.IsNullOrEmpty(SettingValue("sleeptimer")) && SettingValue("sleeptimer") != "0" ? EditAccent : Fade(.22f);
+                        slot.StatusDot.BackgroundColor = !string.IsNullOrEmpty(SettingValue("sleeptimer")) && SettingValue("sleeptimer") != "0" ? EditAccent : Fade(.24f);
                     break;
                 case "mute":
                     SetText(slot.Value, currentMute < 0 ? "Utilgjengelig" : currentMute == 1 ? "Lyd av" : "Lyd på");
                     if (slot.StatusDot != null)
-                        slot.StatusDot.BackgroundColor = currentMute == 0 ? ConnectedGreen : currentMute == 1 ? Alert : Fade(.22f);
+                        slot.StatusDot.BackgroundColor = currentMute == 0 ? ConnectedGreen : currentMute == 1 ? Alert : Fade(.24f);
                     break;
                 case "controllers":
                     SetText(slot.Value, "Koble til");
@@ -1382,16 +1632,7 @@ public sealed class QuietHome : NUIApplication
         }
     }
 
-    // ---- Card resolution -----------------------------------------------------
-    Color CardTint(RuntimeCard entry)
-    {
-        if (entry?.App == null)
-            return DefaultTint;
-        var color = HexColor(entry.App.Background);
-        float luma = .2126f * color.R + .7152f * color.G + .0722f * color.B;
-        return luma < .12f || luma > .85f ? DefaultTint : color;
-    }
-
+    // ---- Card Resolution & Options (Hold OK) ---------------------------------
     RuntimeCard ResolveCard(string action)
     {
         if (string.IsNullOrEmpty(action))
@@ -1407,9 +1648,9 @@ public sealed class QuietHome : NUIApplication
             string name = source.Name ?? ("HDMI " + source.Port), lower = name.ToLowerInvariant();
             LibraryApp brand = null;
             if (lower.Contains("apple") && lower.Contains("tv"))
-                brand = new LibraryApp { Id = action, Name = name, Asset = "brands/appletv.svg", Fit = "contain", Background = "#16171B", Width = 24, Height = 24 };
+                brand = new LibraryApp { Id = action, Name = name, Asset = "brands/appletv.svg", Fit = "contain", Background = "#15171E", Width = 24, Height = 24 };
             else if (lower.Contains("playstation") || lower.Contains("ps5"))
-                brand = new LibraryApp { Id = action, Name = name, Asset = "brands/playstation5.svg", Fit = "contain", Background = "#3346B5", Width = 24, Height = 6 };
+                brand = new LibraryApp { Id = action, Name = name, Asset = "brands/playstation5.svg", Fit = "contain", Background = "#2940B8", Width = 24, Height = 6 };
             return new RuntimeCard
             {
                 Name = name,
@@ -1445,7 +1686,6 @@ public sealed class QuietHome : NUIApplication
         return source == null ? "inngang" : string.IsNullOrWhiteSpace(source.Name) ? "HDMI " + source.Port : source.Name;
     }
 
-    // ---- Options (hold OK) ---------------------------------------------------
     void CancelHold()
     {
         holdTimer?.Stop();
@@ -1499,42 +1739,49 @@ public sealed class QuietHome : NUIApplication
         }
         optionViews.Clear();
         optionCommands.Clear();
-        bool favorite = data.FavoriteKeys.Contains(optionAction);
+        bool pinned = data.FavoriteKeys.Contains(optionAction);
+        var labels = new List<string> { pinned ? "Fjern fra favoritter" : "Fest til favoritter" };
         optionCommands.Add("pin");
-        if (favorite && page == 0)
+        if (pinned && data.FavoriteKeys.Count > 1)
+        {
+            labels.Add("Flytt i favoritter");
             optionCommands.Add("move");
-        optionCommands.Add("cancel");
-        AddOptionView(new View { Size2D = new Size2D(1920, 1080), BackgroundColor = new Color(.016f, .024f, .043f, .72f) });
-        int height = 180 + optionCommands.Count * 92;
-        var panel = new View
-        {
-            Position2D = new Position2D(620, (1080 - height) / 2),
-            Size2D = new Size2D(680, height),
-            BackgroundColor = Surface,
-            CornerRadius = new Vector4(28, 28, 28, 28),
-            BorderlineWidth = 1,
-            BorderlineColor = Fade(.14f),
-            BorderlineOffset = -1,
-            BoxShadow = new Shadow(60, new Color(0, 0, 0, .65f), new Vector2(0, 24), new Vector2(0, 0))
-        };
-        panel.Add(Label(optionName, 40, 30, 600, 56, 38, White, "Display"));
-        panel.Add(Label("Favoritter lagres lokalt på denne TV-en.", 40, 88, 600, 34, 21, Fade(.55f)));
-        for (int i = 0; i < optionCommands.Count; i++)
-        {
-            string command = optionCommands[i];
-            string name = command == "pin" ? (favorite ? "Fjern fra favoritter" : "Legg til i favoritter") : command == "move" ? "Flytt i Bento-rekkefølge" : "Avbryt";
-            bool active = i == optionIndex;
-            var row = new View
-            {
-                Position2D = new Position2D(28, 148 + i * 92),
-                Size2D = new Size2D(624, 74),
-                BackgroundColor = active ? White : Fade(.06f),
-                CornerRadius = new Vector4(37, 37, 37, 37)
-            };
-            row.Add(Label(name, 30, 0, 564, 74, 25, active ? InkDark : Fade(.86f), "Semibold"));
-            panel.Add(row);
         }
-        AddOptionView(panel);
+        labels.Add("Avbryt");
+        optionCommands.Add("cancel");
+        optionIndex = Math.Max(0, Math.Min(optionIndex, labels.Count - 1));
+        int h = 156 + labels.Count * 76;
+        int x = 660, y = (1080 - h) / 2;
+        AddOptionView(new View { Size2D = new Size2D(1920, 1080), BackgroundColor = new Color(0, 0, 0, .64f) });
+        var dialog = new View
+        {
+            Position2D = new Position2D(x, y),
+            Size2D = new Size2D(600, h),
+            BackgroundColor = new Color(0.086f, 0.114f, 0.184f, 0.94f),
+            CornerRadius = new Vector4(36, 36, 36, 36),
+            BorderlineWidth = 1.5f,
+            BorderlineColor = Fade(.22f),
+            BorderlineOffset = -1,
+            BoxShadow = new Shadow(54, new Color(0, 0, 0, .74f), new Vector2(0, 24), new Vector2(0, 0))
+        };
+        MaterialExpressive.TryApplyGlassBlur(dialog, 28f);
+        AddOptionView(dialog);
+        dialog.Add(Label(optionName, 36, 32, 528, 44, 32, White, "Display"));
+        dialog.Add(Label("Velg handling med fjernkontrollen", 36, 78, 528, 30, 19, Fade(.58f), "Medium"));
+        for (int i = 0; i < labels.Count; i++)
+        {
+            bool active = i == optionIndex;
+            var item = new View
+            {
+                Position2D = new Position2D(36, 128 + i * 76),
+                Size2D = new Size2D(528, 62),
+                BackgroundColor = active ? White : Fade(.10f),
+                CornerRadius = new Vector4(31, 31, 31, 31)
+            };
+            var lbl = Label(labels[i], 28, 0, 472, 62, 23, active ? InkDark : White, "Semibold");
+            item.Add(lbl);
+            dialog.Add(item);
+        }
     }
 
     void HandleOptionsKey(string key)
@@ -1554,7 +1801,6 @@ public sealed class QuietHome : NUIApplication
         if (key != "Return" && key != "KP_Enter")
             return;
         string command = optionCommands[optionIndex], action = optionAction;
-        int row = SelectedRow();
         suppressEnterRelease = true;
         CloseOptions();
         CancelHold();
@@ -1562,14 +1808,15 @@ public sealed class QuietHome : NUIApplication
         {
             data.ToggleFavorite(action);
             dataVersion++;
-            BuildPage(action, row);
+            BuildPage(action);
         }
         if (command == "move")
         {
             movingFavorite = true;
+            page = 0;
             area = 1;
             BuildPage(action);
-            notice.Text = "Venstre / høyre flytter appen · OK eller Tilbake for å lagre";
+            notice.Text = "Venstre / høyre flytter · OK eller Tilbake for å fullføre";
         }
     }
 
@@ -1577,11 +1824,12 @@ public sealed class QuietHome : NUIApplication
     {
         if (key == "Left" || key == "Right")
         {
-            MoveVisibleAppFavorite(optionAction, key == "Left" ? -1 : 1);
+            data.MoveFavorite(optionAction, key == "Left" ? -1 : 1);
             dataVersion++;
+            page = 0;
             area = 1;
             BuildPage(optionAction);
-            notice.Text = "Venstre / høyre flytter appen · OK eller Tilbake for å lagre";
+            notice.Text = "Venstre / høyre flytter · OK eller Tilbake for å fullføre";
         }
         else if (key == "Return" || key == "KP_Enter" || IsBack(key))
         {
@@ -1592,58 +1840,27 @@ public sealed class QuietHome : NUIApplication
         }
     }
 
-    void MoveVisibleAppFavorite(string key, int delta)
-    {
-        var visible = data.FavoriteKeys.Where(item => item.StartsWith("app:")).ToList();
-        int from = visible.IndexOf(key), to = from + delta;
-        if (from < 0 || to < 0 || to >= visible.Count)
-            return;
-        string neighbour = visible[to];
-        for (int guard = 0; guard < 64; guard++)
-        {
-            int before = data.FavoriteKeys.IndexOf(key);
-            data.MoveFavorite(key, delta);
-            int now = data.FavoriteKeys.IndexOf(key), other = data.FavoriteKeys.IndexOf(neighbour);
-            if (now == before || (delta < 0 ? now < other : now > other))
-                break;
-        }
-    }
-
-    // ---- Artwork -------------------------------------------------------------
-    Color HexColor(string hex)
-    {
-        try
-        {
-            int n = Convert.ToInt32(hex.TrimStart('#'), 16);
-            return new Color(((n >> 16) & 255) / 255f, ((n >> 8) & 255) / 255f, (n & 255) / 255f, 1);
-        }
-        catch { return Surface; }
-    }
-
-    void AddAppArtwork(View card, LibraryApp app, int w, int h)
+    // ---- Artwork Cache -------------------------------------------------------
+    void AddAppArtwork(View card, LibraryApp app, int w, int h, int radius)
     {
         if (string.IsNullOrWhiteSpace(app.Asset))
         {
-            var background = HexColor(app.Background);
-            float luma = .2126f * background.R + .7152f * background.G + .0722f * background.B;
-            var name = Label(app.Name, 18, 0, w - 36, h, Math.Min(28, h / 5), luma > .6f ? InkDark : White, "Semibold");
-            name.HorizontalAlignment = HorizontalAlignment.Center;
-            card.Add(name);
+            var label = Label(app.Name, 16, 0, w - 32, h, w < 260 ? 22 : 28, app.Background.StartsWith("#F", StringComparison.OrdinalIgnoreCase) ? InkDark : White, "Semibold");
+            label.HorizontalAlignment = HorizontalAlignment.Center;
+            card.Add(label);
             return;
         }
-        if (app.Name.IndexOf("stremio", StringComparison.OrdinalIgnoreCase) >= 0)
+        if (app.Id == "IkWsFHtOY9.Stremio")
         {
-            int side = w < 290 ? 40 : 54;
-            int wordW = w < 290 ? 108 : 140;
-            int gap = w < 290 ? 12 : 14;
-            int total = side + gap + wordW, left = (w - total) / 2;
-            AddBrandImage(card, app.Asset, left, h / 2 - side / 2, side, side);
-            card.Add(Label("stremio", left + side + gap, h / 2 - 22, wordW, 44, w < 290 ? 24 : 31, White, "Semibold"));
+            int side = w < 260 ? 40 : 54, fontSize = w < 260 ? 23 : 30, textWidth = w < 260 ? 96 : 126, gap = 12;
+            int left = (w - (side + gap + textWidth)) / 2;
+            AddBrandImage(card, app.Asset, left, (h - side) / 2, side, side);
+            card.Add(Label("stremio", left + side + gap, 0, textWidth, h, fontSize, White, "Semibold"));
             return;
         }
         if (!app.Utility)
         {
-            var cached = GetArtwork(app, w, h);
+            var cached = GetArtwork(app, w, h, radius);
             if (cached.Owner == null || cached.Owner != building && cached.Owner.Key == building.Key)
             {
                 if (cached.Image.LoadingStatus != ImageView.LoadingStatusType.Ready)
@@ -1654,92 +1871,49 @@ public sealed class QuietHome : NUIApplication
                 cached.Owner = building;
             }
             else
-                card.Add(CreateArtworkImage(app, w, h));
-            return;
+                card.Add(CreateArtworkImage(app, w, h, radius));
         }
-        card.Add(new View { Position2D = new Position2D(w / 2 - 26, h / 2 - 2), Size2D = new Size2D(52, 4), BackgroundColor = White });
-        card.Add(new View { Position2D = new Position2D(w / 2 - 2, h / 2 - 26), Size2D = new Size2D(4, 52), BackgroundColor = White });
     }
+
+    void AddBrandImage(View parent, string asset, int x, int y, int w, int h) =>
+        parent.Add(new ImageView { ResourceUrl = Root + asset, Position2D = new Position2D(x, y), Size2D = new Size2D(w, h), DesiredWidth = w * 2, DesiredHeight = h * 2, FittingMode = FittingModeType.ShrinkToFit, SamplingMode = SamplingModeType.BoxThenLanczos });
 
     void PreloadArtwork()
     {
-        artworkPreloadRoot = new View { Size2D = new Size2D(1920, 1080), Opacity = 0 };
+        artworkPreloadRoot = new View { Position2D = new Position2D(-4000, -4000), Size2D = new Size2D(400, 400), Opacity = 0 };
         Window.Default.Add(artworkPreloadRoot);
         foreach (var app in library)
-            if (!app.Utility && !string.IsNullOrWhiteSpace(app.Asset))
-                GetArtwork(app, GridCardW, GridCardH);
-        int preloadedHome = 0;
-        foreach (var key in data.FavoriteKeys)
-        {
-            if (preloadedHome >= 6 || !key.StartsWith("app:"))
-                continue;
-            var app = library.Find(a => "app:" + a.Id == key);
-            if (app != null && !app.Utility && !string.IsNullOrWhiteSpace(app.Asset))
-            {
-                GetArtwork(app, AppW, BentoH);
-                preloadedHome++;
-            }
-        }
-    }
-
-    void AddBrandImage(View parent, string asset, int x, int y, int width, int height)
-    {
-        var image = new ImageView
-        {
-            Position2D = new Position2D(x, y),
-            Size2D = new Size2D(width, height),
-            DesiredWidth = width * 2,
-            DesiredHeight = height * 2,
-            FittingMode = FittingModeType.ShrinkToFit,
-            SamplingMode = SamplingModeType.BoxThenLanczos
-        };
-        parent.Add(image);
-        image.ResourceUrl = Root + asset;
+            if (!app.Utility && !string.IsNullOrWhiteSpace(app.Asset) && app.Id != "IkWsFHtOY9.Stremio")
+                GetArtwork(app, GridCardW, GridCardH, GridRadius);
     }
 
     float AssetAspect(LibraryApp app)
     {
-        float result;
-        if (assetAspects.TryGetValue(app.Asset, out result))
-            return result;
-        result = app.Width > 0 && app.Height > 0 ? app.Width / (float)app.Height : 1;
+        if (assetAspects.TryGetValue(app.Asset, out var cached))
+            return cached;
+        float aspect = app.Width > 0 && app.Height > 0 ? app.Width / (float)app.Height : 16f / 9f;
         try
         {
-            string path = Root + app.Asset;
-            if (path.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
+            string full = Root + app.Asset;
+            if (full.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) && File.Exists(full))
             {
-                var svg = XDocument.Load(path).Root;
-                var box = Regex.Split(((string)svg.Attribute("viewBox") ?? "").Trim(), @"[ ,]+");
-                float width, height;
-                if (box.Length == 4 && float.TryParse(box[2], NumberStyles.Float, CultureInfo.InvariantCulture, out width) && float.TryParse(box[3], NumberStyles.Float, CultureInfo.InvariantCulture, out height) && width > 0 && height > 0)
-                    result = width / height;
-            }
-            else if (path.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
-            {
-                byte[] header = new byte[24];
-                using (var file = File.OpenRead(path))
-                {
-                    if (file.Read(header, 0, 24) == 24)
-                    {
-                        int width = (header[16] << 24) | (header[17] << 16) | (header[18] << 8) | header[19];
-                        int height = (header[20] << 24) | (header[21] << 16) | (header[22] << 8) | header[23];
-                        if (width > 0 && height > 0)
-                            result = width / (float)height;
-                    }
-                }
+                var svg = XDocument.Load(full).Root;
+                var vb = (svg?.Attribute("viewBox")?.Value ?? "").Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries);
+                if (vb.Length == 4 && float.TryParse(vb[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var vw) && float.TryParse(vb[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var vh) && vw > 0 && vh > 0)
+                    aspect = vw / vh;
             }
         }
         catch { }
-        assetAspects[app.Asset] = result;
-        return result;
+        assetAspects[app.Asset] = aspect;
+        return aspect;
     }
 
-    CachedArtwork GetArtwork(LibraryApp app, int w, int h)
+    CachedArtwork GetArtwork(LibraryApp app, int w, int h, int radius)
     {
         string key = app.Id + "@" + w + "x" + h;
         if (artworkCache.TryGetValue(key, out var cached))
             return cached;
-        var image = CreateArtworkImage(app, w, h, false);
+        var image = CreateArtworkImage(app, w, h, radius, false);
         cached = new CachedArtwork { Image = image, Parent = artworkPreloadRoot };
         artworkCache.Add(key, cached);
         artworkViewsCreated++;
@@ -1749,11 +1923,11 @@ public sealed class QuietHome : NUIApplication
         return cached;
     }
 
-    ImageView CreateArtworkImage(LibraryApp app, int w, int h, bool load = true)
+    ImageView CreateArtworkImage(LibraryApp app, int w, int h, int radius, bool load = true)
     {
         bool cover = app.Fit == "cover", full = cover || app.Fit == "contain-full";
-        int iw = full ? w : Math.Min(w - 54, w < 290 ? 176 : 224);
-        int ih = full ? h : Math.Min(h - 48, w < 290 ? 68 : 86);
+        int iw = full ? w : Math.Min(w - 52, w < 260 ? 176 : 230);
+        int ih = full ? h : Math.Min(h - 42, w < 260 ? 72 : 86);
         var crop = app.Crop;
         if (!full)
         {
@@ -1765,11 +1939,10 @@ public sealed class QuietHome : NUIApplication
         }
         if (app.Asset == "brands/appletv.svg")
         {
-            iw = Math.Min(w - 60, w < 290 ? 132 : 166);
+            iw = Math.Min(w - 56, w < 260 ? 116 : 162);
             ih = iw;
         }
         float cropWidth = crop == null ? 1 : crop[2], cropHeight = crop == null ? 1 : crop[3];
-        float radius = w == AppW ? BentoRadius : GridRadius;
         var image = new ImageView
         {
             Position2D = new Position2D((w - iw) / 2, (h - ih) / 2),
@@ -1788,44 +1961,40 @@ public sealed class QuietHome : NUIApplication
         return image;
     }
 
-    int ArtworkReadyCount()
-    {
-        int count = 0;
-        foreach (var cached in artworkCache.Values)
-            if (cached.Image.LoadingStatus == ImageView.LoadingStatusType.Ready)
-                count++;
-        return count;
-    }
+    int ArtworkReadyCount() => artworkCache.Values.Count(c => c.Image.LoadingStatus == ImageView.LoadingStatusType.Ready);
+    string ArtworkPending() => string.Join(";", artworkCache.Where(e => e.Value.Image.LoadingStatus != ImageView.LoadingStatusType.Ready).Select(e => e.Key + ":" + e.Value.Image.LoadingStatus));
 
-    string ArtworkPending()
-    {
-        var pending = new List<string>();
-        foreach (var entry in artworkCache)
-            if (entry.Value.Image.LoadingStatus != ImageView.LoadingStatusType.Ready)
-                pending.Add(entry.Key + ":" + entry.Value.Image.LoadingStatus);
-        return string.Join(";", pending);
-    }
-
-    // ---- Focus ---------------------------------------------------------------
+    // ---- Focus, Material 3 Expressive Spring Physics & Rail Scrolling --------
     void StopFocusAnimation()
     {
-        if (focusAnimation != null)
-        {
-            focusAnimation.Stop();
-            focusAnimation.Dispose();
-            focusAnimation = null;
-        }
+        if (focusAnimation != null) { focusAnimation.Stop(); focusAnimation.Dispose(); focusAnimation = null; }
+    }
+
+    void StopRailAnimation()
+    {
+        if (railAnimation != null) { railAnimation.Stop(); railAnimation.Dispose(); railAnimation = null; }
+    }
+
+    void StopHeroAnimation()
+    {
+        if (heroAnimation != null) { heroAnimation.Stop(); heroAnimation.Dispose(); heroAnimation = null; }
     }
 
     void UpdateFocus(bool animate = true)
     {
         StopFocusAnimation();
-        Slot next = (page == 0 || area != 0) && selected >= 0 && selected < slots.Count ? slots[selected] : null;
-        SetTabsFocused(shown, page != 0 && area == 0);
+        Slot next = area != 0 && selected >= 0 && selected < slots.Count ? slots[selected] : null;
+        SetTabsFocused(shown, area == 0);
         if (!ReferenceEquals(next, focused))
         {
             if (animate)
-                focusAnimation = new Animation(FocusMs) { EndAction = Animation.EndActions.StopFinal, DefaultAlphaFunction = new AlphaFunction(AlphaFunction.BuiltinFunctions.EaseOutSine) };
+            {
+                focusAnimation = new Animation(FocusSpringMs)
+                {
+                    EndAction = Animation.EndActions.StopFinal,
+                    DefaultAlphaFunction = MaterialExpressive.ExpressiveSpring()
+                };
+            }
             if (focused != null)
                 ApplySlotStyle(focused, false, focusAnimation);
             if (next != null)
@@ -1836,24 +2005,62 @@ public sealed class QuietHome : NUIApplication
             focused = next;
             focusAnimation?.Play();
         }
-        if (page == 0 && !ambient.HasMedia && shown?.Glow != null && next != null)
+        if (page == 0)
         {
-            var tint = next.Tint ?? DefaultTint;
-            shown.Glow.Background = LinearGradientMap(false, new[] { 0f, .55f, 1f }, new[] { new Color(tint.R, tint.G, tint.B, .32f), new Color(tint.R, tint.G, tint.B, .12f), new Color(tint.R, tint.G, tint.B, 0f) });
+            if (next != null && next.Row == 0)
+            {
+                lastRailIndex = selected;
+                UpdateHeroSpotlight(next, animate);
+                ScrollRailTo(next, animate);
+            }
+            else if (lastRailIndex >= 0 && lastRailIndex < slots.Count && slots[lastRailIndex].Row == 0)
+            {
+                UpdateHeroSpotlight(slots[lastRailIndex], false);
+            }
         }
         if (page == 2)
             UpdateSettingsValues();
         string detailText = "";
         if (editing != "")
             detailText = "Venstre / høyre justerer " + (editing == "volume" ? "volum" : "lysstyrke") + " · OK eller Tilbake for å fullføre";
-        else if (page == 0 && next != null)
+        else if (next != null)
             detailText = next.Name + " · " + next.Description;
-        else if (page == 1 && next != null)
-            detailText = next.Name + " · " + next.Description + " · Hold OK for favoritter";
-        else if (page == 2)
-            detailText = "Velg en flis for å justere";
+        else if (area == 0)
+            detailText = "Venstre / høyre bytter side · Ned går til innholdet";
         SetText(detail, detailText);
         WriteState("focus", true);
+    }
+
+    void ScrollRailTo(Slot target, bool animate)
+    {
+        if (shown?.RailContainer == null || target == null)
+            return;
+        int rightEdge = target.X + target.W + Margin;
+        int desired = shown.RailScrollX;
+        int minScroll = target.X - Margin;
+        int maxScroll = rightEdge - 1920;
+        if (desired < maxScroll)
+            desired = maxScroll;
+        if (desired > minScroll)
+            desired = minScroll;
+        desired = Math.Max(0, desired);
+        if (desired == shown.RailScrollX)
+            return;
+        shown.RailScrollX = desired;
+        StopRailAnimation();
+        var pos = new Position(-desired, 0, 0);
+        if (animate)
+        {
+            railAnimation = new Animation(RailScrollMs)
+            {
+                EndAction = Animation.EndActions.StopFinal,
+                DefaultAlphaFunction = MaterialExpressive.EmphasizedDecelerate()
+            };
+            railAnimation.AnimateTo(shown.RailContainer, "Position", pos);
+            railAnimation.Play();
+        }
+        else
+            shown.RailContainer.Position = pos;
     }
 
     void SetTabsFocused(PageView view, bool value)
@@ -1862,36 +2069,40 @@ public sealed class QuietHome : NUIApplication
             return;
         view.TabsFocused = value;
         var tab = view.Tabs[view.Page];
-        tab.BackgroundColor = value ? White : Fade(.14f);
-        tab.TextColor = value ? InkDark : White;
+        tab.BackgroundColor = value ? EditAccent : White;
+        tab.TextColor = InkDark;
     }
 
     void ApplySlotStyle(Slot s, bool f, Animation animation)
     {
-        float scale = f ? (s.Pill ? 1.06f : s.Page == 2 ? 1.035f : s.Wide ? 1.04f : 1.055f) : 1f;
-        int lift = f ? (s.Pill ? 0 : 3) : 0;
+        float scale = f ? (s.HeroAction ? 1.07f : s.Circle ? 1.08f : s.Page == 2 ? 1.04f : s.Page == 1 ? 1.06f : 1.095f) : 1f;
+        int lift = f ? (s.HeroAction ? 2 : s.Page == 0 ? 12 : 4) : 0;
         var size = new Vector3(scale, scale, 1);
         var position = new Position(s.X + s.W / 2f, s.Y + s.H / 2f - lift, 0);
         float ring = f ? 1f : 0f;
-        if (s.Pill)
+
+        if (s.HeroAction && s.Circle)
         {
-            s.Card.BackgroundColor = f ? White : PillBg;
-            if (s.Label != null)
-                s.Label.TextColor = f ? InkDark : Fade(.88f);
+            s.Card.BackgroundColor = f ? White : new Color(1, 1, 1, .12f);
             if (s.Icon != null)
-                s.Icon.Color = f ? InkDark : Fade(.86f);
+                s.Icon.Color = f ? InkDark : White;
         }
-        else if (s.Page == 0 && s.Col == 4)
-        {
-            s.Card.BackgroundColor = f ? BentoUtilFocus : BentoUtil;
-        }
+        if (s.Underglow != null)
+            s.Underglow.Opacity = f ? 0.65f : 0f;
         s.Card.BoxShadow = f
-            ? new Shadow(46, new Color(0, 0, 0, .76f), new Vector2(0, 18), new Vector2(0, 0))
-            : new Shadow(28, new Color(0, 0, 0, .50f), new Vector2(0, 12), new Vector2(0, 0));
+            ? new Shadow(46, new Color(0, 0, 0, .74f), new Vector2(0, 20), new Vector2(0, 0))
+            : new Shadow(28, new Color(0, 0, 0, .48f), new Vector2(0, 12), new Vector2(0, 0));
+
+        // Material 3 Expressive 3D spatial tilt on focused Home rail cards
+        Rotation tilt = f && s.Page == 0 && s.Row == 0 && !s.Circle
+            ? new Rotation(new Radian(-0.045f), Vector3.XAxis)
+            : new Rotation(new Radian(0f), Vector3.XAxis);
+
         if (animation != null)
         {
             animation.AnimateTo(s.Card, "Scale", size);
             animation.AnimateTo(s.Card, "Position", position);
+            try { animation.AnimateTo(s.Card, "Orientation", tilt); } catch { }
             if (s.FocusRing != null)
                 animation.AnimateTo(s.FocusRing, "Opacity", ring);
         }
@@ -1899,16 +2110,16 @@ public sealed class QuietHome : NUIApplication
         {
             s.Card.Scale = size;
             s.Card.Position = position;
+            try { s.Card.Orientation = tilt; } catch { }
             if (s.FocusRing != null)
                 s.FocusRing.Opacity = ring;
         }
-        if (s.Page == 1 && s.Label != null)
+
+        if (s.Label != null && !s.HeroAction && s.Page != 2)
         {
-            string face = "Quiet Inter " + (f ? "Semibold" : "Medium");
-            if (s.Label.FontFamily != face)
-                s.Label.FontFamily = face;
-            s.Label.TextColor = f ? White : Fade(.58f);
-            var labelPos = new Position(s.Label.PositionX, s.LabelY + (f ? 4 : 0), 0);
+            ApplyTypography(s.Label, f ? "Semibold" : "Medium");
+            s.Label.TextColor = f ? White : Fade(.60f);
+            var labelPos = new Position(s.Label.PositionX, s.LabelY + (f ? 3 : 0), 0);
             if (animation != null)
                 animation.AnimateTo(s.Label, "Position", labelPos);
             else
@@ -1916,7 +2127,7 @@ public sealed class QuietHome : NUIApplication
         }
     }
 
-    // ---- Keys ----------------------------------------------------------------
+    // ---- Keys & Navigation ---------------------------------------------------
     static bool IsBack(string k) => k == "XF86Back" || k == "Back" || k == "Escape" || k == "XF86Exit";
 
     void OnKey(object sender, Window.KeyEventArgs e)
@@ -1926,16 +2137,8 @@ public sealed class QuietHome : NUIApplication
         string k = e.Key.KeyPressedName;
         if (e.Key.State == Key.StateType.Down)
         {
-            if (k == "XF86Home")
-            {
-                Home("home_key");
-                return;
-            }
-            if (k == "XF86SysMenu" || k == "XF86More")
-            {
-                OpenSettings("settings_key");
-                return;
-            }
+            if (k == "XF86Home") { Home("home_key"); return; }
+            if (k == "XF86SysMenu" || k == "XF86More") { OpenSettings("settings_key"); return; }
         }
         if ((k == "Return" || k == "KP_Enter") && e.Key.State == Key.StateType.Up && suppressEnterRelease)
         {
@@ -1973,17 +2176,11 @@ public sealed class QuietHome : NUIApplication
                 {
                     try
                     {
-                        if (editing != "")
-                        {
-                            editing = "";
-                            UpdateFocus();
-                        }
-                        else if (page != 0 && area == 0)
-                            EnterContent();
-                        else
-                            Activate();
+                        if (editing != "") { editing = ""; UpdateFocus(); }
+                        else if (area == 0) EnterContent();
+                        else Activate();
                     }
-                    catch (Exception ex) { ShowError(ex.Message); SyncAmbientState(true); }
+                    catch (Exception ex) { ShowError(ex.Message); SyncVisualAnimations(true); }
                 }
             }
             return;
@@ -2003,27 +2200,19 @@ public sealed class QuietHome : NUIApplication
                 if (k == "Left" || k == "Right")
                 {
                     int d = k == "Left" ? -1 : 1;
-                    if (editing == "volume")
-                        ChangeVolume(d);
-                    else
-                        ChangeBrightness(d);
+                    if (editing == "volume") ChangeVolume(d);
+                    else ChangeBrightness(d);
                 }
-                else if (IsBack(k))
-                {
-                    editing = "";
-                    UpdateFocus();
-                }
+                else if (IsBack(k)) { editing = ""; UpdateFocus(); }
                 return;
             }
             if (IsBack(k))
             {
-                if (page != 0)
-                    Home("back_key");
-                else
-                    SelectSource(lastSource);
+                if (page != 0) Home("back_key");
+                else SelectSource(lastSource);
                 return;
             }
-            if (page != 0 && area == 0)
+            if (area == 0)
             {
                 if (k == "Left" || k == "Right")
                 {
@@ -2031,7 +2220,7 @@ public sealed class QuietHome : NUIApplication
                     if (next >= 0 && next <= 2)
                     {
                         page = next;
-                        area = next == 0 ? 1 : 0;
+                        area = 0;
                         selected = next == 1 ? 0 : -1;
                         if (next == 1)
                             libraryPage = 0;
@@ -2042,12 +2231,9 @@ public sealed class QuietHome : NUIApplication
                     EnterContent();
                 return;
             }
-            if (page == 1)
-                HandleLibraryKey(k);
-            else if (page == 0)
-                MoveBento(k);
-            else
-                MoveSettings(k);
+            if (page == 0) MoveHome(k);
+            else if (page == 1) HandleLibraryKey(k);
+            else MoveSettings(k);
         }
         catch (Exception ex) { ShowError(ex.Message); }
     }
@@ -2056,13 +2242,23 @@ public sealed class QuietHome : NUIApplication
     {
         if (slots.Count == 0)
             return;
-        area = 1;
-        if (selected < 0 || selected >= slots.Count)
-            selected = DefaultSelection();
+        if (page == 0)
+        {
+            area = 2;
+            int cta = slots.FindIndex(s => s.Row == -1 && s.Col == 0);
+            selected = cta >= 0 ? cta : DefaultSelection();
+            if (cta < 0) area = 1;
+        }
+        else
+        {
+            area = 1;
+            if (selected < 0 || selected >= slots.Count)
+                selected = 0;
+        }
         UpdateFocus();
     }
 
-    void MoveBento(string k)
+    void MoveHome(string k)
     {
         if (slots.Count == 0)
             return;
@@ -2083,15 +2279,16 @@ public sealed class QuietHome : NUIApplication
         }
         if (k == "Up")
         {
-            if (current.Row == 1)
+            if (current.Row == 0)
             {
-                selected = FindNearestInRow(0, current.Col);
+                area = 2;
+                int cta = slots.FindIndex(s => s.Row == -1 && s.Col == 0);
+                if (cta >= 0) selected = cta;
                 UpdateFocus();
             }
-            else if (current.Row == 0)
+            else if (current.Row == -1)
             {
-                int targetPillCol = current.Col <= 2 ? 0 : current.Col == 3 ? 1 : 2;
-                selected = FindNearestInRow(-1, targetPillCol);
+                area = 0;
                 UpdateFocus();
             }
         }
@@ -2099,13 +2296,10 @@ public sealed class QuietHome : NUIApplication
         {
             if (current.Row == -1)
             {
-                int targetCol = current.Col == 0 ? 2 : current.Col == 1 ? 3 : 4;
-                selected = FindNearestInRow(0, targetCol);
-                UpdateFocus();
-            }
-            else if (current.Row == 0)
-            {
-                selected = FindNearestInRow(1, current.Col);
+                area = 1;
+                selected = lastRailIndex >= 0 && lastRailIndex < slots.Count && slots[lastRailIndex].Row == 0
+                    ? lastRailIndex
+                    : DefaultSelection();
                 UpdateFocus();
             }
         }
@@ -2119,11 +2313,7 @@ public sealed class QuietHome : NUIApplication
             if (slots[i].Row != targetRow)
                 continue;
             int dist = Math.Abs(slots[i].Col - desiredCol);
-            if (dist < bestDist)
-            {
-                bestDist = dist;
-                best = i;
-            }
+            if (dist < bestDist) { bestDist = dist; best = i; }
         }
         return best;
     }
@@ -2138,34 +2328,18 @@ public sealed class QuietHome : NUIApplication
         if (k == "Left" || k == "Right")
         {
             int target = slots.FindIndex(slot => slot.Row == current.Row && slot.Col == current.Col + (k == "Left" ? -1 : 1));
-            if (target >= 0)
-            {
-                selected = target;
-                UpdateFocus();
-            }
+            if (target >= 0) { selected = target; UpdateFocus(); }
             return;
         }
         if (k == "Up")
         {
-            if (current.Row == 0)
-            {
-                area = 0;
-                UpdateFocus();
-            }
-            else
-            {
-                selected = FindNearestInRow(current.Row - 1, current.Col);
-                UpdateFocus();
-            }
+            if (current.Row == 0) { area = 0; UpdateFocus(); }
+            else { selected = FindNearestInRow(current.Row - 1, current.Col); UpdateFocus(); }
         }
         else if (k == "Down")
         {
             int next = FindNearestInRow(current.Row + 1, current.Col);
-            if (next != selected)
-            {
-                selected = next;
-                UpdateFocus();
-            }
+            if (next != selected) { selected = next; UpdateFocus(); }
         }
     }
 
@@ -2173,31 +2347,17 @@ public sealed class QuietHome : NUIApplication
     {
         if (library.Count == 0)
         {
-            if (key == "Up")
-            {
-                area = 0;
-                UpdateFocus();
-            }
+            if (key == "Up") { area = 0; UpdateFocus(); }
             return;
         }
         if (key != "Left" && key != "Right" && key != "Up" && key != "Down")
             return;
         int next = AppLibrary.Move(library.Count, libraryPage * AppLibrary.PageSize + selected, key);
-        if (next < 0)
-        {
-            area = 0;
-            UpdateFocus();
-            return;
-        }
+        if (next < 0) { area = 0; UpdateFocus(); return; }
         int nextPage = next / AppLibrary.PageSize;
         selected = next % AppLibrary.PageSize;
-        if (nextPage != libraryPage)
-        {
-            libraryPage = nextPage;
-            BuildPage();
-        }
-        else
-            UpdateFocus();
+        if (nextPage != libraryPage) { libraryPage = nextPage; BuildPage(); }
+        else UpdateFocus();
     }
 
     void Activate()
@@ -2205,66 +2365,32 @@ public sealed class QuietHome : NUIApplication
         if (selected < 0 || selected >= slots.Count)
             return;
         string a = slots[selected].Action;
+        if (a == "hero:primary" && lastRailIndex >= 0 && lastRailIndex < slots.Count)
+            a = slots[lastRailIndex].Action;
         notice.Text = "";
-        if (a.StartsWith("hdmi:"))
-        {
-            SelectSource(int.Parse(a.Substring(5), CultureInfo.InvariantCulture));
-            return;
-        }
-        if (a == "quick:volume")
-        {
-            OpenSettings("quick_volume", 0, "volume");
-            return;
-        }
-        if (a == "quick:brightness")
-        {
-            OpenSettings("quick_brightness", 1, "brightness");
-            return;
-        }
+        if (a.StartsWith("hdmi:")) { SelectSource(int.Parse(a.Substring(5), CultureInfo.InvariantCulture)); return; }
+        if (a == "quick:volume") { OpenSettings("quick_volume", 0, "volume"); return; }
+        if (a == "quick:brightness") { OpenSettings("quick_brightness", 1, "brightness"); return; }
         if (a.StartsWith("page:"))
         {
             int target = int.Parse(a.Substring(5), CultureInfo.InvariantCulture);
-            if (target == 1)
-                OpenApps("apps_tile");
-            else if (target == 2)
-                OpenSettings("settings_tile");
-            else
-                Home("home_tile");
+            if (target == 1) OpenApps("apps_tile");
+            else if (target == 2) OpenSettings("settings_tile");
+            else Home("home_tile");
             return;
         }
-        if (a.StartsWith("app:"))
-        {
-            Launch(a.Substring(4));
-            return;
-        }
-        if (a == "controllers")
-        {
-            Launch("org.tizen.menu", "add-bluetooth-keyboard");
-            return;
-        }
-        if (a == "network")
-        {
-            Launch("org.tizen.menu", "networksettings");
-            return;
-        }
+        if (a.StartsWith("app:")) { Launch(a.Substring(4)); return; }
+        if (a == "controllers") { Launch("org.tizen.menu", "add-bluetooth-keyboard"); return; }
+        if (a == "network") { Launch("org.tizen.menu", "networksettings"); return; }
         if (a == "volume" || a == "brightness")
         {
             RefreshSettings();
-            if (a == "brightness" && !CanEdit(a))
-            {
-                ShowError("Lysstyrke er ikke tilgjengelig for denne inngangen.");
-                return;
-            }
+            if (a == "brightness" && !CanEdit(a)) { ShowError("Lysstyrke er ikke tilgjengelig for denne inngangen."); return; }
             editing = a;
             UpdateFocus();
             return;
         }
-        if (a == "game-mode")
-        {
-            RefreshSettings();
-            SetSetting(a, SettingValue(a) == "1" ? "0" : "1");
-            return;
-        }
+        if (a == "game-mode") { RefreshSettings(); SetSetting(a, SettingValue(a) == "1" ? "0" : "1"); return; }
         if (a == "sleeptimer")
         {
             RefreshSettings();
@@ -2277,10 +2403,8 @@ public sealed class QuietHome : NUIApplication
         {
             int n;
             int r = sound_manager_get_master_mute(out n);
-            if (r == 0)
-                r = sound_manager_set_master_mute(n == 1 ? 0 : 1);
-            if (r != 0)
-                ShowError("Bruk demp-knappen på fjernkontrollen.");
+            if (r == 0) r = sound_manager_set_master_mute(n == 1 ? 0 : 1);
+            if (r != 0) ShowError("Bruk demp-knappen på fjernkontrollen.");
             RefreshSettings();
             UpdateFocus();
             WriteState("mute_changed");
@@ -2321,9 +2445,7 @@ public sealed class QuietHome : NUIApplication
         {
             if (!CSharpGetItemMinMaxStepValue("brightness", out brightnessMin, out brightnessMax, out brightnessStep) || brightnessStep <= 0)
             {
-                brightnessMin = 0;
-                brightnessMax = 50;
-                brightnessStep = 1;
+                brightnessMin = 0; brightnessMax = 50; brightnessStep = 1;
             }
         }
         catch { }
@@ -2335,19 +2457,13 @@ public sealed class QuietHome : NUIApplication
 
     void SetSetting(string id, string value)
     {
-        if (!CanEdit(id))
-        {
-            ShowError("Innstillingen er ikke tilgjengelig for denne inngangen.");
-            return;
-        }
+        if (!CanEdit(id)) { ShowError("Innstillingen er ikke tilgjengelig for denne inngangen."); return; }
         bool ok = false;
-        try { ok = CSharpSetItemValue(id, value); }
-        catch { }
+        try { ok = CSharpSetItemValue(id, value); } catch { }
         RefreshSettings();
         UpdateFocus();
         bool verified = ok && SettingValue(id) == value;
-        if (!verified)
-            ShowError("TV-en kunne ikke bruke innstillingen. Prøv Avansert.");
+        if (!verified) ShowError("TV-en kunne ikke bruke innstillingen. Prøv Avansert.");
         WriteState("setting:" + id + ":" + value + ":" + verified);
     }
 
@@ -2362,10 +2478,8 @@ public sealed class QuietHome : NUIApplication
     {
         int n;
         int r = sound_manager_get_master_volume(out n);
-        if (r == 0)
-            r = sound_manager_set_master_volume(Math.Max(0, Math.Min(100, n + delta)));
-        if (r != 0)
-            ShowError("Bruk volumknappene på fjernkontrollen.");
+        if (r == 0) r = sound_manager_set_master_volume(Math.Max(0, Math.Min(100, n + delta)));
+        if (r != 0) ShowError("Bruk volumknappene på fjernkontrollen.");
         RefreshSettings();
         UpdateFocus();
         WriteState("volume_changed");
@@ -2385,7 +2499,7 @@ public sealed class QuietHome : NUIApplication
         {
             ShowError("Kunne ikke bytte inngang. Sjekk tilkoblingen under Avansert.");
             WriteState("source_failed:" + r);
-            SyncAmbientState(true);
+            SyncVisualAnimations(true);
             return;
         }
         lastSource = source;
@@ -2406,35 +2520,30 @@ public sealed class QuietHome : NUIApplication
         if (r != 0)
         {
             ShowError("Kunne ikke åpne appen.");
-            SyncAmbientState(true);
+            SyncVisualAnimations(true);
             return false;
         }
         watcher?.BeforeExternalLaunch(id);
         try
         {
             r = app_control_set_app_id(c, id);
-            if (r == 0)
-                r = app_control_set_operation(c, "http://tizen.org/appcontrol/operation/default");
+            if (r == 0) r = app_control_set_operation(c, "http://tizen.org/appcontrol/operation/default");
             if (r == 0 && id == "org.tizen.menu")
             {
                 if (menuItem != null)
                 {
                     r = app_control_add_extra_data(c, "menuitem", menuItem);
-                    if (r == 0)
-                        r = app_control_add_extra_data(c, "launchoption", "pressed");
+                    if (r == 0) r = app_control_add_extra_data(c, "launchoption", "pressed");
                 }
-                if (r == 0)
-                    r = app_control_add_extra_data(c, "__K_EX_FORCE_BOOST", "enable");
-                if (r == 0)
-                    r = app_control_add_extra_data(c, "__K_SPLASH_SCREEN", "LA_UI_VR_TRANSPARENT");
+                if (r == 0) r = app_control_add_extra_data(c, "__K_EX_FORCE_BOOST", "enable");
+                if (r == 0) r = app_control_add_extra_data(c, "__K_SPLASH_SCREEN", "LA_UI_VR_TRANSPARENT");
             }
-            if (r == 0)
-                r = app_control_send_launch_request(c, IntPtr.Zero, IntPtr.Zero);
+            if (r == 0) r = app_control_send_launch_request(c, IntPtr.Zero, IntPtr.Zero);
             WriteState("launch:" + id + (menuItem == null ? "" : ":" + menuItem) + ":" + r);
             if (r != 0)
             {
                 ShowError("Kunne ikke åpne denne siden. Prøv Avansert.");
-                SyncAmbientState(true);
+                SyncVisualAnimations(true);
             }
             else if (library.Any(app => app.Id == id))
             {
@@ -2449,8 +2558,7 @@ public sealed class QuietHome : NUIApplication
 
     void ShowError(string text)
     {
-        if (notice != null)
-            notice.Text = text;
+        if (notice != null) notice.Text = text;
     }
 
     // ---- State, startup setup and optional private QA ------------------------
@@ -2494,7 +2602,8 @@ public sealed class QuietHome : NUIApplication
                 "\nactivity=" + activity +
                 "\nkey=" + lastKey +
                 "\nfont_loaded=" + fontLoaded +
-                "\nstyle=bento-kino-2.1" +
+                "\noutfit_loaded=" + outfitLoaded +
+                "\nstyle=m3-expressive-prism-3.0" +
                 "\nbuild_ms=" + buildMilliseconds +
                 "\nlibrary_page=" + libraryPage +
                 "\nlibrary_count=" + library.Count +
@@ -2514,9 +2623,9 @@ public sealed class QuietHome : NUIApplication
                 "\nsleeptimer=" + SettingValue("sleeptimer") +
                 "\ndata_error=" + StateValue(data?.LastError) +
                 "\nsources=" + StateValue(data == null ? "" : string.Join("|", data.Sources.Select(source => source.Action + ":" + source.Name + ":" + (source.Connected ? "connected" : "idle")))) +
-                "\nrecent_keys=" + StateValue(data == null ? "" : string.Join("|", data.RecentKeys.Take(2))) +
                 "\nfavorites=" + StateValue(data == null ? "" : string.Join("|", data.FavoriteKeys.Take(12))) +
                 "\nweather=" + StateValue(data?.WeatherText) +
+                "\nweather_icon=" + StateValue(data?.WeatherIconKey) +
                 "\nambient=" + StateValue(ambientStatus) + "\n");
         }
         catch { }
@@ -2529,25 +2638,13 @@ public sealed class QuietHome : NUIApplication
         startupSetupTimer = new Tizen.NUI.Timer(1000);
         startupSetupTimer.Tick += (sender, args) =>
         {
-            if (startupSetupStarted)
-                return false;
+            if (startupSetupStarted) return false;
             startupSetupAttempts++;
             if (data == null || !fontLoaded || data.LastAppResult != 0 || data.Apps.Count == 0 || data.Sources.Count == 0 || slots.Count == 0)
             {
-                if (startupSetupAttempts < 8)
-                {
-                    _ = RefreshDataAsync();
-                    return true;
-                }
+                if (startupSetupAttempts < 8) { _ = RefreshDataAsync(); return true; }
                 startupSetupStarted = true;
-                _ = NativeDiagnostics.SendStartupAsync(new
-                {
-                    status = "refused_unhealthy_ui_data",
-                    font_loaded = fontLoaded,
-                    apps = data?.Apps.Count,
-                    sources = data?.Sources.Count,
-                    app_result = data?.LastAppResult
-                });
+                _ = NativeDiagnostics.SendStartupAsync(new { status = "refused_unhealthy_ui_data", font_loaded = fontLoaded, apps = data?.Apps.Count, sources = data?.Sources.Count, app_result = data?.LastAppResult });
                 return false;
             }
             startupSetupStarted = true;
@@ -2642,6 +2739,7 @@ public sealed class QuietHome : NUIApplication
         return true;
     }
 
+    static Color HexColor(string hex) => MaterialExpressive.ParseHex(hex);
     string StateValue(string value)
     {
         value = (value ?? "").Replace("\r", " ").Replace("\n", " ").Replace(LocalData, "[preferences]").Replace(Root, "[resources]");

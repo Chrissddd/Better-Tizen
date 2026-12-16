@@ -29,20 +29,21 @@ internal sealed class NativeHomeWatcher : IDisposable
 
     // Paused means another app or Samsung Home is in front, which is when fast
     // Home re-entry matters. While Quiet itself is visible a slow poll suffices.
-    private const int PausedPollMs = 50, ResumedPollMs = 750;
-    private const int FastStableMs = 40, StableHomeMs = 200, LiveTransitionWindowMs = 5000;
-    private const int RelaunchCooldownMs = 1000, PowerNegativeCacheMs = 300;
+    private const int PausedPollMs = 100, ResumedPollMs = 750;
+    private const int FastStableMs = 220, StableHomeMs = 450, MinSampleSpacingMs = 70, RequiredHomeSamples = 3, LiveTransitionWindowMs = 5000;
+    private const int RelaunchCooldownMs = 2500, PowerNegativeCacheMs = 400;
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void VconfNotifyCallback(IntPtr node, IntPtr userData);
 
     private readonly object gate = new object();
     private readonly string selfId, statePath;
+    private readonly Action<bool> onSelfForegroundChanged;
     private readonly Timer timer;
     private readonly VconfNotifyCallback foregroundCallback;
-    private bool disposed, notifyRegistered, resumed = true, hasResumed, awaitingExternal;
+    private bool disposed, notifyRegistered, resumed, hasResumed, awaitingExternal, selfForeground;
     private int disposedFlag, busy, generation, reads, launches, reports, homeSamples, notifyEvents;
-    private long graceUntil, lastLaunch, powerReadAt, homeSeenAt, lastActiveAt;
+    private long graceUntil, lastLaunch, powerReadAt, homeSeenAt, lastHomeSampleAt, lastActiveAt;
     private string foreground = "", lastActiveApp = "", lastAction = "starting", lastError = "", expectedExternal = "", powerState = "unknown";
     private int lastLaunchCode = int.MinValue;
 
@@ -57,14 +58,52 @@ internal sealed class NativeHomeWatcher : IDisposable
     [DllImport("libcapi-appfw-app-control.so.0")] private static extern int app_control_send_launch_request(IntPtr app, IntPtr callback, IntPtr data);
     [DllImport("libcapi-appfw-app-control.so.0")] private static extern int app_control_destroy(IntPtr app);
 
-    public NativeHomeWatcher(string selfId, string privateStatePath)
+    public NativeHomeWatcher(string selfId, string privateStatePath, Action<bool> onSelfForegroundChanged = null)
     {
         this.selfId = selfId ?? throw new ArgumentNullException(nameof(selfId));
         statePath = privateStatePath;
+        this.onSelfForegroundChanged = onSelfForegroundChanged;
         lastLaunch = Environment.TickCount64;
         foregroundCallback = OnForegroundKeyChanged;
         TryRegisterNotify();
         timer = new Timer(Poll, null, PausedPollMs, PausedPollMs);
+    }
+
+    // Live OS-level ground truth for whether Quiet Home owns the fullscreen window.
+    // Fails closed (false) if vconf cannot be read so ambient video never plays blind.
+    public bool IsSelfForegroundNow()
+    {
+        try
+        {
+            string current = ReadForeground();
+            bool isSelf = string.Equals(current, selfId, StringComparison.Ordinal);
+            bool notify = false;
+            lock (gate)
+            {
+                if (!disposed)
+                {
+                    if (selfForeground != isSelf)
+                    {
+                        selfForeground = isSelf;
+                        notify = true;
+                    }
+                    foreground = current;
+                }
+            }
+            if (notify)
+                NotifySelfForeground(isSelf);
+            return isSelf;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void NotifySelfForeground(bool isSelf)
+    {
+        try { onSelfForegroundChanged?.Invoke(isSelf); }
+        catch { }
     }
 
     private void TryRegisterNotify()
@@ -109,7 +148,7 @@ internal sealed class NativeHomeWatcher : IDisposable
                 resumed,
                 has_resumed = hasResumed,
                 power_state = powerState,
-                power_gate = "fresh loopback on immediately before launch; " + FastStableMs + "ms live-app transition / " + StableHomeMs + "ms cold stability",
+                power_gate = "fresh loopback on immediately before launch; " + RequiredHomeSamples + " samples over " + FastStableMs + "ms live / " + StableHomeMs + "ms cold",
                 home_samples = homeSamples,
                 home_observed_ms = homeSeenAt == 0 ? 0 : Math.Max(0, Environment.TickCount64 - homeSeenAt),
                 disposed
@@ -249,8 +288,11 @@ internal sealed class NativeHomeWatcher : IDisposable
                 return;
             }
             bool changed;
+            bool selfFgChanged = false;
+            bool isSelfNow = string.Equals(current, selfId, StringComparison.Ordinal);
             int observedGeneration = 0;
             bool publishAndStop = false;
+            bool stopWithoutPublish = false;
             bool scheduleFastRecheck = false;
             long now = Environment.TickCount64;
             lock (gate)
@@ -260,6 +302,11 @@ internal sealed class NativeHomeWatcher : IDisposable
                 reads++;
                 changed = foreground != current;
                 foreground = current;
+                if (selfForeground != isSelfNow)
+                {
+                    selfForeground = isSelfNow;
+                    selfFgChanged = true;
+                }
                 lastError = "";
                 if (changed)
                 {
@@ -270,6 +317,7 @@ internal sealed class NativeHomeWatcher : IDisposable
                 {
                     homeSamples = 0;
                     homeSeenAt = 0;
+                    lastHomeSampleAt = 0;
                     if (current.Length > 0)
                     {
                         lastActiveApp = current;
@@ -298,27 +346,39 @@ internal sealed class NativeHomeWatcher : IDisposable
                 else
                 {
                     if (homeSamples == 0)
+                    {
                         homeSeenAt = now;
-                    homeSamples++;
+                        lastHomeSampleAt = now;
+                        homeSamples = 1;
+                    }
+                    else if (now - lastHomeSampleAt >= MinSampleSpacingMs)
+                    {
+                        lastHomeSampleAt = now;
+                        homeSamples++;
+                    }
                     bool liveTransition = hasResumed && !string.IsNullOrEmpty(lastActiveApp) && lastActiveApp != selfId && now - lastActiveAt < LiveTransitionWindowMs;
                     int requiredStableMs = liveTransition ? FastStableMs : StableHomeMs;
-                    if (homeSamples < 2 || now - homeSeenAt < requiredStableMs)
+                    if (homeSamples < RequiredHomeSamples || now - homeSeenAt < requiredStableMs)
                     {
                         lastAction = liveTransition ? "home_fast_confirming" : "home_waiting_for_stable_foreground";
-                        scheduleFastRecheck = liveTransition && homeSamples == 1;
+                        scheduleFastRecheck = liveTransition;
                         publishAndStop = true;
                     }
                     else if (!hasResumed || awaitingExternal && now < graceUntil)
-                        return;
+                        stopWithoutPublish = true;
                     else if (now - lastLaunch < RelaunchCooldownMs)
-                        return;
+                        stopWithoutPublish = true;
                     else
                         observedGeneration = generation;
                 }
             }
+            if (selfFgChanged)
+                NotifySelfForeground(isSelfNow);
+            if (stopWithoutPublish)
+                return;
             if (scheduleFastRecheck)
             {
-                try { timer.Change(FastStableMs, PausedPollMs); } catch (ObjectDisposedException) { }
+                try { timer.Change(MinSampleSpacingMs + 10, PausedPollMs); } catch (ObjectDisposedException) { }
             }
             if (publishAndStop)
             {

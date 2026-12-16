@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Xml.Linq;
 using Tizen.Applications;
 using Tizen.NUI;
@@ -23,7 +24,9 @@ public sealed class QuietHome : NUIApplication
     NativeData data;
     NativeAmbient ambient;
     NativeHomeWatcher watcher;
-    bool resumed = true;
+    SynchronizationContext uiContext;
+    bool resumed, windowFocused;
+    string pendingControlPage, pendingControlActivity;
     string ambientStatus = "";
     Tizen.NUI.Timer startupSetupTimer;
     bool startupSetupStarted;
@@ -87,7 +90,8 @@ public sealed class QuietHome : NUIApplication
     PageView shown, building, ambientHost;
     Slot focused;
     int dataVersion;
-    Tizen.NUI.Timer clockTimer, dataTimer, refreshTimer, stateTimer;
+    Tizen.NUI.Timer clockTimer, dataTimer, refreshTimer, stateTimer, ambientGateTimer;
+    int ambientGateAttempts;
     string pendingState;
     bool refreshing;
     readonly Dictionary<string, CachedArtwork> artworkCache = new Dictionary<string, CachedArtwork>();
@@ -99,7 +103,7 @@ public sealed class QuietHome : NUIApplication
     string libraryError = "";
     TextLabel clock, dateLine, notice, detail, footerRight;
     TextLabel[] tabs;
-    Animation focusAnimation, pageAnimation;
+    Animation focusAnimation;
     bool fontLoaded;
     int page, selected = -1, area = 1, lastSource;
     string editing = "";
@@ -145,7 +149,7 @@ public sealed class QuietHome : NUIApplication
     const int TileW = 408, TileH = 296, TilePitchX = 440, TilePitchY = 328, TileTop = 224, TileRadius = 24, BarWidth = 352;
     static readonly int[] SubTabWidths = { 126, 134, 198 };
 
-    const int FocusMs = 170, PageFadeMs = 140, RepeatGuardMs = 50, StateCoalesceMs = 300;
+    const int FocusMs = 170, RepeatGuardMs = 50, StateCoalesceMs = 300;
     static readonly string[] FullDays = { "Søndag", "Mandag", "Tirsdag", "Onsdag", "Torsdag", "Fredag", "Lørdag" };
     static readonly string[] FullMonths = { "januar", "februar", "mars", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "desember" };
     static readonly string[] ShortDays = { "Søn", "Man", "Tir", "Ons", "Tor", "Fre", "Lør" };
@@ -172,8 +176,12 @@ public sealed class QuietHome : NUIApplication
     protected override void OnCreate()
     {
         base.OnCreate();
+        uiContext = SynchronizationContext.Current;
         NativeDiagnostics.Initialize(Tizen.Applications.Application.Current.DirectoryInfo.Resource, Tizen.Applications.Application.Current.ApplicationInfo.ApplicationId);
-        watcher = new NativeHomeWatcher(Tizen.Applications.Application.Current.ApplicationInfo.ApplicationId, Path.Combine(Tizen.Applications.Application.Current.DirectoryInfo.Data, "quiet-watcher-state.json"));
+        watcher = new NativeHomeWatcher(
+            Tizen.Applications.Application.Current.ApplicationInfo.ApplicationId,
+            Path.Combine(Tizen.Applications.Application.Current.DirectoryInfo.Data, "quiet-watcher-state.json"),
+            OnWatcherSelfForegroundChanged);
         NativeDiagnostics.WatcherSnapshot = () => watcher.Snapshot();
         try { fontLoaded = FontClient.Instance.AddCustomFontDirectory(Root + "fonts"); }
         catch { fontLoaded = false; }
@@ -186,47 +194,157 @@ public sealed class QuietHome : NUIApplication
         }
         catch (Exception ex) { libraryError = ex.Message; throw; }
         RefreshSettings();
-        // Full-screen 16:9 Snoopy wallpaper requires no DALi ClipChildren on QN85F.
-        ambient = new NativeAmbient(Root + "ambient/", activity => { ambientStatus = activity; WriteState(activity, true); }, 1920, 1080, 0);
+        // Full-screen 16:9 Snoopy wallpaper is hard-gated on CanPlayAmbient so a background
+        // process at cold boot or during TV/HDMI playback can never allocate a VideoView.
+        ambient = new NativeAmbient(Root + "ambient/", activity => { ambientStatus = activity; WriteState(activity, true); }, 1920, 1080, 0, CanPlayAmbient);
         Window.Default.BackgroundColor = Bg;
         Window.Default.Title = "Quiet Home";
         Window.Default.KeyEvent += OnKey;
+        Window.Default.FocusChanged += OnWindowFocusChanged;
         PreloadArtwork();
         RefreshSource();
         selected = -1;
         BuildPage();
         clockTimer = new Tizen.NUI.Timer(5000);
         clockTimer.Tick += (s, e) => { UpdateHeader(); return true; };
-        clockTimer.Start();
-        // Installed apps and inputs are refreshed off the UI thread.
+        // Installed apps and inputs are refreshed off the UI thread while visibly resumed.
         dataTimer = new Tizen.NUI.Timer(60000);
-        dataTimer.Tick += (s, e) => { _ = RefreshDataAsync(); return true; };
-        dataTimer.Start();
+        dataTimer.Tick += (s, e) => { if (resumed) _ = RefreshDataAsync(); return true; };
         holdTimer = new Tizen.NUI.Timer(650);
         holdTimer.Tick += (s, e) => { if (holdPending) { holdHandled = true; OpenOptions(); } return false; };
         WriteState("created");
         NativeDiagnostics.Schedule(StateFile);
         StartPrivateQa();
         StartStartupSetup();
-        ScheduleRefresh(1200);
+    }
+
+    bool IsWindowVisibleSafe()
+    {
+        try { return Window.Default != null && Window.Default.IsVisible(); }
+        catch { return false; }
+    }
+
+    // Snoopy video is allowed ONLY when Quiet Home is actively resumed, focused, visible,
+    // on the Home launcher page with Bento UI mounted, and confirmed as the OS fullscreen app.
+    bool CanPlayAmbient() =>
+        resumed &&
+        windowFocused &&
+        page == 0 &&
+        shown != null &&
+        shown.Page == 0 &&
+        shown.Root.Visibility &&
+        shown.Root.Opacity >= .99f &&
+        IsWindowVisibleSafe() &&
+        watcher != null &&
+        watcher.IsSelfForegroundNow();
+
+    void StopAmbientGateTimer()
+    {
+        ambientGateTimer?.Stop();
+        ambientGateAttempts = 0;
+    }
+
+    void SyncAmbientState(bool allowRetry = false)
+    {
+        if (CanPlayAmbient())
+        {
+            StopAmbientGateTimer();
+            ambient?.SetActive(true);
+            return;
+        }
+        ambient?.SetActive(false);
+        if (!allowRetry || !resumed || !windowFocused || page != 0)
+        {
+            StopAmbientGateTimer();
+            return;
+        }
+        ambientGateAttempts = 0;
+        if (ambientGateTimer == null)
+        {
+            ambientGateTimer = new Tizen.NUI.Timer(150);
+            ambientGateTimer.Tick += (s, e) =>
+            {
+                if (CanPlayAmbient())
+                {
+                    ambientGateAttempts = 0;
+                    ambient?.SetActive(true);
+                    return false;
+                }
+                ambient?.SetActive(false);
+                if (!resumed || !windowFocused || page != 0 || ++ambientGateAttempts >= 20)
+                {
+                    ambientGateAttempts = 0;
+                    return false;
+                }
+                return true;
+            };
+        }
+        if (!ambientGateTimer.IsRunning())
+            ambientGateTimer.Start();
+    }
+
+    void OnWatcherSelfForegroundChanged(bool isSelf)
+    {
+        var context = uiContext;
+        if (context == null)
+            return;
+        try { context.Post(_ => HandleSelfForegroundChanged(isSelf), null); }
+        catch { }
+    }
+
+    void HandleSelfForegroundChanged(bool isSelf)
+    {
+        if (!isSelf)
+        {
+            StopAmbientGateTimer();
+            ambient?.SetActive(false);
+            return;
+        }
+        if (resumed && windowFocused && page == 0)
+            SyncAmbientState(false);
+    }
+
+    void OnWindowFocusChanged(object sender, Window.FocusChangedEventArgs e)
+    {
+        windowFocused = e != null && e.FocusGained;
+        if (!windowFocused)
+        {
+            StopAmbientGateTimer();
+            ambient?.SetActive(false);
+        }
+        else if (resumed)
+        {
+            SyncAmbientState(true);
+        }
     }
 
     protected override void OnResume()
     {
         base.OnResume();
         resumed = true;
+        windowFocused = true;
         watcher?.Lifecycle(true);
         clockTimer?.Start();
         dataTimer?.Start();
         RefreshSource();
         RefreshSettings();
-        // Stale pages are kept fresh while paused, so returning Home normally rebuilds nothing.
-        if (shown != null)
+        string queuedPage = pendingControlPage, queuedActivity = pendingControlActivity;
+        pendingControlPage = null;
+        pendingControlActivity = null;
+        if (queuedPage == "settings")
+            OpenSettings(queuedActivity ?? "settings_request");
+        else if (queuedPage == "apps")
+            OpenApps(queuedActivity ?? "apps_request");
+        else if (queuedPage == "home")
+            Home(queuedActivity ?? "home_request");
+        else if (shown != null)
         {
             if (IsStale(shown))
                 BuildPage(SelectedAction(), SelectedRow());
             else
             {
+                shown.Root.Opacity = 1f;
+                shown.Root.Show();
                 if (page == 0)
                     UpdateHomeTelemetry();
                 else if (page == 2)
@@ -234,8 +352,9 @@ public sealed class QuietHome : NUIApplication
             }
         }
         UpdateHeader();
-        ambient?.SetActive(page == 0);
+        SyncAmbientState(true);
         WriteState("resumed");
+        ScheduleRefresh(1200);
         _ = RefreshDataAsync();
     }
 
@@ -244,13 +363,36 @@ public sealed class QuietHome : NUIApplication
         base.OnAppControlReceived(e);
         string requested;
         if (e.ReceivedAppControl.ExtraData.TryGet("quiet_page", out requested) && requested == "settings")
-            OpenSettings("settings_request");
+        {
+            if (resumed)
+                OpenSettings("settings_request");
+            else
+            {
+                pendingControlPage = "settings";
+                pendingControlActivity = "settings_request";
+            }
+        }
         else if (requested == "apps")
-            OpenApps("apps_request");
+        {
+            if (resumed)
+                OpenApps("apps_request");
+            else
+            {
+                pendingControlPage = "apps";
+                pendingControlActivity = "apps_request";
+            }
+        }
         else
         {
             string origin;
-            Home(e.ReceivedAppControl.ExtraData.TryGet("quiet_origin", out origin) && origin == "home_watcher" ? "watcher_home_request" : "home_request");
+            string activity = e.ReceivedAppControl.ExtraData.TryGet("quiet_origin", out origin) && origin == "home_watcher" ? "watcher_home_request" : "home_request";
+            if (resumed)
+                Home(activity);
+            else
+            {
+                pendingControlPage = "home";
+                pendingControlActivity = activity;
+            }
             FlushState();
             _ = NativeDiagnostics.SendAsync("app_control", File.Exists(StateFile) ? File.ReadAllText(StateFile) : "");
         }
@@ -260,20 +402,23 @@ public sealed class QuietHome : NUIApplication
     {
         base.OnPause();
         resumed = false;
+        windowFocused = false;
         watcher?.Lifecycle(false);
         editing = "";
         CancelHold();
         CloseOptions();
+        StopAmbientGateTimer();
         clockTimer?.Stop();
         dataTimer?.Stop();
+        refreshTimer?.Stop();
         ambient?.SetActive(false);
         WriteState("paused");
-        ScheduleRefresh(350);
     }
 
     protected override void OnTerminate()
     {
         watcher?.Dispose();
+        ambient?.Dispose();
         startupSetupTimer?.Stop();
         startupSetupTimer?.Dispose();
         qaTimer?.Stop();
@@ -285,6 +430,8 @@ public sealed class QuietHome : NUIApplication
         dataTimer?.Dispose();
         refreshTimer?.Stop();
         refreshTimer?.Dispose();
+        ambientGateTimer?.Stop();
+        ambientGateTimer?.Dispose();
         holdTimer?.Stop();
         holdTimer?.Dispose();
         FlushState();
@@ -294,7 +441,8 @@ public sealed class QuietHome : NUIApplication
 
     void Home(string activity)
     {
-        clockTimer?.Start();
+        if (resumed)
+            clockTimer?.Start();
         CancelHold();
         movingFavorite = false;
         RefreshSource();
@@ -312,7 +460,8 @@ public sealed class QuietHome : NUIApplication
 
     void OpenApps(string activity)
     {
-        clockTimer?.Start();
+        if (resumed)
+            clockTimer?.Start();
         CancelHold();
         movingFavorite = false;
         editing = "";
@@ -326,7 +475,8 @@ public sealed class QuietHome : NUIApplication
 
     void OpenSettings(string activity, int initialSlot = 0, string startEditing = "")
     {
-        clockTimer?.Start();
+        if (resumed)
+            clockTimer?.Start();
         CancelHold();
         movingFavorite = false;
         RefreshSettings();
@@ -438,8 +588,8 @@ public sealed class QuietHome : NUIApplication
             UpdateHeader();
             if (changed)
                 dataVersion++;
-            if (changed || shown != null && IsStale(shown))
-                ScheduleRefresh(resumed ? 1 : 300);
+            if (resumed && (changed || shown != null && IsStale(shown)))
+                ScheduleRefresh(1);
         }
         catch (Exception ex) { libraryError = ex.Message; }
         finally { refreshing = false; }
@@ -468,7 +618,7 @@ public sealed class QuietHome : NUIApplication
 
     void EnsurePagesFresh()
     {
-        if (data == null || shown == null)
+        if (!resumed || data == null || shown == null)
             return;
         if (optionsOpen || movingFavorite || editing != "" || holdPending)
         {
@@ -558,40 +708,24 @@ public sealed class QuietHome : NUIApplication
         UpdateFocus(false);
         UpdateHeader();
         buildMilliseconds = stopwatch.ElapsedMilliseconds;
-        ambient?.SetActive(page == 0 && resumed);
+        SyncAmbientState(true);
         WriteState("page_ready", true);
     }
 
     void ShowPage(PageView view)
     {
-        if (pageAnimation != null)
-        {
-            pageAnimation.Stop();
-            pageAnimation.Dispose();
-            pageAnimation = null;
-        }
-        bool fade = shown != null && shown.Key != view.Key && resumed;
         if (shown != null && shown != view)
         {
             if (focused != null && shown.Slots.Contains(focused))
                 ApplySlotStyle(focused, false, null);
             SetTabsFocused(shown, false);
-            shown.Root.Opacity = 0;
             shown.Root.Hide();
         }
         if (focused != null && !view.Slots.Contains(focused))
             focused = null;
+        view.Root.Opacity = 1f;
         view.Root.Show();
         view.Root.RaiseToTop();
-        if (fade)
-        {
-            view.Root.Opacity = 0;
-            pageAnimation = new Animation(PageFadeMs) { EndAction = Animation.EndActions.StopFinal, DefaultAlphaFunction = new AlphaFunction(AlphaFunction.BuiltinFunctions.EaseOutSine) };
-            pageAnimation.AnimateTo(view.Root, "Opacity", 1f);
-            pageAnimation.Play();
-        }
-        else
-            view.Root.Opacity = 1;
         shown = view;
         slots = view.Slots;
         tabs = view.Tabs;
@@ -706,23 +840,6 @@ public sealed class QuietHome : NUIApplication
         return map;
     }
 
-    static PropertyMap RadialGradientMap(Vector2 center, float radius, float[] offsets, Color[] colors)
-    {
-        var map = new PropertyMap();
-        map.Add(Visual.Property.Type, new PropertyValue((int)Visual.Type.Gradient));
-        map.Add(GradientVisualProperty.Center, new PropertyValue(center));
-        map.Add(GradientVisualProperty.Radius, new PropertyValue(radius));
-        var stops = new PropertyArray();
-        foreach (var offset in offsets)
-            stops.Add(new PropertyValue(offset));
-        map.Add(GradientVisualProperty.StopOffset, new PropertyValue(stops));
-        var tints = new PropertyArray();
-        foreach (var color in colors)
-            tints.Add(new PropertyValue(new Vector4(color.R, color.G, color.B, color.A)));
-        map.Add(GradientVisualProperty.StopColor, new PropertyValue(tints));
-        return map;
-    }
-
     View Scrim(int x, int y, int w, int h, bool horizontal, float[] offsets, float[] alphas)
     {
         var colors = alphas.Select(alpha => new Color(Bg.R, Bg.G, Bg.B, alpha)).ToArray();
@@ -732,7 +849,7 @@ public sealed class QuietHome : NUIApplication
     PageView CreatePage(int key)
     {
         pageArtworkCold = 0;
-        var root = new View { Size2D = new Size2D(1920, 1080), Opacity = 0 };
+        var root = new View { Size2D = new Size2D(1920, 1080), Opacity = 1f };
         root.Hide();
         building = new PageView { Key = key, Page = page, Version = dataVersion, Source = lastSource, Root = root };
         Window.Default.Add(root);
@@ -765,16 +882,9 @@ public sealed class QuietHome : NUIApplication
         ambientHost = view;
         view.Glow = Add(new View { Size2D = new Size2D(1920, 1080), Opacity = ambient.HasMedia ? 0 : 1 });
 
-        // Seamless radial top-left vignette (protects giant clock on bright clips) + bottom Bento stage gradient.
-        Add(new View
-        {
-            Size2D = new Size2D(1920, 1080),
-            Background = RadialGradientMap(
-                new Vector2(-.36f, -.34f), .48f,
-                new[] { 0f, .48f, 1f },
-                new[] { new Color(Bg.R, Bg.G, Bg.B, .76f), new Color(Bg.R, Bg.G, Bg.B, .34f), new Color(Bg.R, Bg.G, Bg.B, 0f) })
-        });
-        Scrim(0, 0, 1920, 200, false, new[] { 0f, 1f }, new[] { .52f, 0f });
+        // Proven linear gradient scrims (matching 1.1.1 on QN85F) protect the clock and Bento stage.
+        Scrim(0, 0, 1920, 220, false, new[] { 0f, 1f }, new[] { .62f, 0f });
+        Scrim(0, 0, 760, 320, true, new[] { 0f, 1f }, new[] { .54f, 0f });
         Scrim(0, 430, 1920, 650, false, new[] { 0f, .38f, 1f }, new[] { 0f, .68f, .96f });
 
         // Top-left sculptural ambient clock, date and Oslo weather (no corner brand wordmark).
@@ -1729,7 +1839,7 @@ public sealed class QuietHome : NUIApplication
         if (page == 0 && !ambient.HasMedia && shown?.Glow != null && next != null)
         {
             var tint = next.Tint ?? DefaultTint;
-            shown.Glow.Background = RadialGradientMap(new Vector2(.12f, -.08f), .68f, new[] { 0f, 1f }, new[] { new Color(tint.R, tint.G, tint.B, .42f), new Color(tint.R, tint.G, tint.B, 0f) });
+            shown.Glow.Background = LinearGradientMap(false, new[] { 0f, .55f, 1f }, new[] { new Color(tint.R, tint.G, tint.B, .32f), new Color(tint.R, tint.G, tint.B, .12f), new Color(tint.R, tint.G, tint.B, 0f) });
         }
         if (page == 2)
             UpdateSettingsValues();
@@ -1873,7 +1983,7 @@ public sealed class QuietHome : NUIApplication
                         else
                             Activate();
                     }
-                    catch (Exception ex) { ShowError(ex.Message); ambient?.SetActive(page == 0 && resumed); }
+                    catch (Exception ex) { ShowError(ex.Message); SyncAmbientState(true); }
                 }
             }
             return;
@@ -2268,13 +2378,14 @@ public sealed class QuietHome : NUIApplication
             ShowError("Ingen tilgjengelig HDMI-inngang. Velg en inngang på Hjem.");
             return;
         }
+        StopAmbientGateTimer();
         ambient?.SetActive(false);
         int r = connect_source(source);
         if (r < 0)
         {
             ShowError("Kunne ikke bytte inngang. Sjekk tilkoblingen under Avansert.");
             WriteState("source_failed:" + r);
-            ambient?.SetActive(page == 0 && resumed);
+            SyncAmbientState(true);
             return;
         }
         lastSource = source;
@@ -2288,13 +2399,14 @@ public sealed class QuietHome : NUIApplication
 
     bool Launch(string id, string menuItem = null)
     {
+        StopAmbientGateTimer();
         ambient?.SetActive(false);
         IntPtr c;
         int r = app_control_create(out c);
         if (r != 0)
         {
             ShowError("Kunne ikke åpne appen.");
-            ambient?.SetActive(page == 0 && resumed);
+            SyncAmbientState(true);
             return false;
         }
         watcher?.BeforeExternalLaunch(id);
@@ -2322,7 +2434,7 @@ public sealed class QuietHome : NUIApplication
             if (r != 0)
             {
                 ShowError("Kunne ikke åpne denne siden. Prøv Avansert.");
-                ambient?.SetActive(page == 0 && resumed);
+                SyncAmbientState(true);
             }
             else if (library.Any(app => app.Id == id))
             {

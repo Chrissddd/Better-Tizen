@@ -1,7 +1,7 @@
 # Quiet Home for Tizen 10
 
 The standalone .NET/NUI port installs as **`org.bettertizen.home`**, version
-**2.1.0** (Bento Kino). It keeps its resources and preferences inside its own application
+**2.1.1** (Bento Kino). It keeps its resources and preferences inside its own application
 directories. It does not replace Bixby Promotion or write Samsung's main-operation
 default-app assignment.
 
@@ -147,26 +147,28 @@ cannot be observed, clips fall back to a 90-second rotation cap.
 ## Rendering and navigation
 
 Pages (`Home`, `Apps` pages and `Settings`) are built once and kept cached on
-the scene hidden at zero opacity. Switching views or returning Home toggles
-visibility with a 140 ms crossfade instead of tearing down and recreating views
-or re-decoding artwork. `Apps` and `Settings` are prebuilt while idle after
-startup, and pages invalidated by new data are rebuilt while Quiet is paused so
-Home returns immediately. Installed-app enumeration runs off the UI thread via
-`RefreshAsync()`, focus updates restyle only the outgoing and incoming tiles,
-high-frequency state-file writes are coalesced (300 ms), preferences are saved
-atomically with `Flush(true)` and corrupt-file quarantine, and repeated arrow
-keys are accepted every 50 ms.
+the scene hidden until needed. Switching views or returning Home toggles
+visibility instead of tearing down and recreating views or re-decoding artwork.
+`Apps` and `Settings` are prebuilt while visibly idle after startup; background
+timers and ambient video stop completely whenever Quiet is paused, unfocused, or
+no longer the OS `current_fullscreen_appid`. Installed-app enumeration runs off
+the UI thread via `RefreshAsync()`, focus updates restyle only the outgoing and
+incoming tiles, high-frequency state-file writes are coalesced (300 ms),
+preferences are saved atomically with `Flush(true)` and corrupt-file quarantine,
+and repeated arrow keys are accepted every 50 ms.
 
 ## Home and startup behavior
 
 The owner-local Home watcher observes `memory/appfw/current_fullscreen_appid`
 via both `vconf_notify_key_changed` (instant callback when available) and an
-adaptive fallback timer (`50 ms` while paused, `750 ms` while Quiet is visible).
-Active app → Samsung Home transitions confirm stability in `40 ms` (`200 ms` on
-cold or uncertain states), always followed by a fresh keep-alive loopback
-`PowerState == "on"` check and a final foreground re-read immediately before
-requesting focus. External app/input launch grace periods prevent interrupting
-normal launches, and Samsung's main-operation default handler is never written.
+adaptive fallback timer (`100 ms` while paused, `750 ms` while Quiet is visible).
+Active app → Samsung Home transitions confirm three spaced samples over `220 ms`
+(`450 ms` on cold or uncertain states), always followed by a fresh keep-alive
+loopback `PowerState == "on"` check and a final foreground re-read immediately
+before requesting focus. External app/input launch grace periods prevent
+interrupting normal launches, and Samsung's main-operation default handler is
+never written. Whenever `current_fullscreen_appid` leaves `org.bettertizen.home`,
+the watcher immediately signals the UI to release any active ambient `VideoView`.
 
 Explicit startup configuration changes only `db/appfw/home_appid` and
 `db/appfw/startup_appid`, targeting its own installed app. It requires the
@@ -184,7 +186,7 @@ After reviewing the package and preparing your own Developer Mode connection,
 standard SDK deployment is:
 
 ```sh
-tizen install -s TV_IP:26101 -n org.bettertizen.home-2.1.0.tpk -- quiet-native/tizen10/.local/packages-out
+tizen install -s TV_IP:26101 -n org.bettertizen.home-2.1.1.tpk -- quiet-native/tizen10/.local/packages-out
 tizen run -s TV_IP:26101 -p org.bettertizen.home
 ```
 

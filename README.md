@@ -1,6 +1,6 @@
 # Better-Tizen
 
-A standalone native **.NET 8 / Tizen.NUI** Home launcher for Samsung Tizen 10 TVs (`org.bettertizen.home`, version **2.1.0 — Bento Kino**), adapted from [Quiet Tizen](https://github.com/jss8649/quiet-tizen).
+A standalone native **.NET 8 / Tizen.NUI** Home launcher for Samsung Tizen 10 TVs (`org.bettertizen.home`, version **2.1.1 — Bento Kino**), adapted from [Quiet Tizen](https://github.com/jss8649/quiet-tizen).
 
 It runs as a normal signed user application in [`quiet-native/tizen10/`](quiet-native/tizen10/) with its own package resources and durable local preferences, leaving Samsung's system packages and Bixby Promotion untouched.
 
@@ -38,8 +38,9 @@ The interface is built from scratch in Norwegian for a calm 10-foot living-room 
 
 ## Performance & Home return
 
-- **Fast Home re-entry (`NativeHomeWatcher`)**: Subscribes directly to `vconf_notify_key_changed("memory/appfw/current_fullscreen_appid")` with a `50 ms` paused fallback (`750 ms` while visible). Active app → Samsung Home transitions use a `40 ms` confirmation fast-path (`200 ms` on cold/uncertain transitions), always gated by a fresh loopback `PowerState == "on"` check (`http://127.0.0.1:8001/api/v2/`) so standby TVs are never woken.
-- **Cached pages & smooth motion**: Pages (`Hjem`, `Apper`, `Innstillinger`) are built once, prebuilt while idle, and swapped by visibility/opacity (`140 ms` fade) instead of rebuilding views. Stale pages refresh while paused, installed-app discovery runs off the UI thread (`RefreshAsync()`), focus restyles only outgoing/incoming tiles (`170 ms` EaseOutSine, `50 ms` key repeat guard), and state writes are coalesced.
+- **Fast Home re-entry (`NativeHomeWatcher`)**: Subscribes directly to `vconf_notify_key_changed("memory/appfw/current_fullscreen_appid")` with a `100 ms` paused fallback (`750 ms` while visible). Active app → Samsung Home transitions confirm 3 spaced samples over `220 ms` (`450 ms` on cold/uncertain transitions), always gated by a fresh loopback `PowerState == "on"` check (`http://127.0.0.1:8001/api/v2/`) so transient system blips and standby states never interrupt playback or wake the TV.
+- **Foreground-locked ambient video**: Local Snoopy clips are strictly gated on `OnResume`, window focus/visibility, the Home page (`page == 0`), and live OS `current_fullscreen_appid == org.bettertizen.home`. Leaving Home (including cold boot into TV/HDMI or HDMI-CEC switches) immediately stops and disposes `VideoView` so background playback can never appear over TV or apps.
+- **Cached pages & smooth motion**: Pages (`Hjem`, `Apper`, `Innstillinger`) are built once, prebuilt while visibly idle, and switched cleanly by visibility instead of tearing down views. Installed-app discovery runs off the UI thread (`RefreshAsync()`), focus restyles only outgoing/incoming tiles (`170 ms` EaseOutSine, `50 ms` key repeat guard), and state writes are coalesced.
 - **Rotating ambient clips**: Local Snoopy clips start on a random clip, loop three times and rotate in a shuffled order that never repeats the clip just played.
 - **Durable local preferences**: Saved atomically (`Flush(true)` + rename) with corrupt-file quarantine so power cuts never wipe favorites or history. Weather uses Open-Meteo for **Oslo** (configurable in [`quiet-native/src/NativeData.cs`](quiet-native/src/NativeData.cs)).
 
@@ -71,7 +72,7 @@ python3 quiet-native/tizen10/build.py --dotnet /path/to/dotnet \
   --media-dir /private/path/ambient-media \
   --artwork-dir /private/path/publisher-artwork
 
-tizen install -s TV_IP:26101 -n org.bettertizen.home-2.1.0.tpk -- quiet-native/tizen10/.local/packages-out
+tizen install -s TV_IP:26101 -n org.bettertizen.home-2.1.1.tpk -- quiet-native/tizen10/.local/packages-out
 tizen run -s TV_IP:26101 -p org.bettertizen.home
 ```
 

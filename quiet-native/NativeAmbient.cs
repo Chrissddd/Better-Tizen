@@ -26,6 +26,7 @@ public sealed class NativeAmbient : IDisposable
     readonly List<ImageView> backdrops = new List<ImageView>();
     readonly View backdropLayer, videoLayer, posterLayer;
     readonly Action<string> log;
+    readonly Func<bool> canPlay;
     readonly Random random = new Random();
     readonly List<int> order = new List<int>();
     readonly List<string> videos = new List<string>();
@@ -43,9 +44,10 @@ public sealed class NativeAmbient : IDisposable
     [DllImport("libcapi-media-player.so.0", CallingConvention = CallingConvention.Cdecl)]
     static extern int player_get_play_position(IntPtr player, out int milliseconds);
 
-    public NativeAmbient(string mediaRoot, Action<string> log = null, int width = 1040, int height = 442, float cornerRadius = 20)
+    public NativeAmbient(string mediaRoot, Action<string> log = null, int width = 1040, int height = 442, float cornerRadius = 20, Func<bool> canPlay = null)
     {
         this.log = log;
+        this.canPlay = canPlay;
         Width = width;
         Height = height;
         HeroCornerRadius = cornerRadius;
@@ -155,6 +157,12 @@ public sealed class NativeAmbient : IDisposable
         return next;
     }
 
+    bool SafeCanPlay()
+    {
+        try { return canPlay == null || canPlay(); }
+        catch { return false; }
+    }
+
     public void Attach(View hero)
     {
         if (disposed || hero == null) { return; }
@@ -165,7 +173,8 @@ public sealed class NativeAmbient : IDisposable
             parent.Add(root);
             root.LowerToBottom();
         }
-        if (active) { Start(); }
+        if (active && SafeCanPlay()) { Start(); }
+        else if (active) { active = false; timer.Stop(); ReleaseVideo(); }
     }
 
     // Call before disposing a page's hero. Cached stills and the same decoder
@@ -179,14 +188,20 @@ public sealed class NativeAmbient : IDisposable
     public void SetActive(bool value)
     {
         if (disposed) { return; }
-        active = value;
+        active = value && SafeCanPlay();
         if (active && parent != null) { Start(); }
         else { timer.Stop(); ReleaseVideo(); }
     }
 
     void Start()
     {
-        if (videos.Count == 0 || parent == null) { return; }
+        if (videos.Count == 0 || parent == null || !SafeCanPlay())
+        {
+            active = false;
+            timer.Stop();
+            ReleaseVideo();
+            return;
+        }
         if (!clock.IsRunning) { clock.Start(); }
         if (video == null && requested < 0) { Request(current < 0 ? random.Next(videos.Count) : current); }
         timer.Start();
@@ -221,7 +236,13 @@ public sealed class NativeAmbient : IDisposable
         lastLoopAt = 0;
         finished = false;
         finishedPending = false;
-        if (!active || parent == null) { return; }
+        if (!active || parent == null || !SafeCanPlay())
+        {
+            active = false;
+            timer.Stop();
+            ReleaseVideo();
+            return;
+        }
         try
         {
             video = new VideoView
@@ -252,7 +273,13 @@ public sealed class NativeAmbient : IDisposable
     bool Tick()
     {
         if (disposed) { return false; }
-        if (!active || parent == null) { ReleaseVideo(); return false; }
+        if (!active || parent == null || !SafeCanPlay())
+        {
+            active = false;
+            timer.Stop();
+            ReleaseVideo();
+            return false;
+        }
         try
         {
             if (requested >= 0)
@@ -302,7 +329,8 @@ public sealed class NativeAmbient : IDisposable
             finishedPending = false;
             wrapped = true;
             // If the decoder stopped instead of looping, start the clip again.
-            try { video.Play(); } catch (Exception) { }
+            if (active && SafeCanPlay())
+                try { video.Play(); } catch (Exception) { }
         }
         if (wrapped && elapsed - lastLoopAt > 1000)
         {
@@ -354,6 +382,8 @@ public sealed class NativeAmbient : IDisposable
         video = null;
         previous.Finished -= OnFinished;
         try { previous.Stop(); } catch (Exception) { }
+        try { previous.Hide(); } catch (Exception) { }
+        try { previous.ResourceUrl = ""; } catch (Exception) { }
         videoLayer.Remove(previous);
         previous.Dispose();
     }

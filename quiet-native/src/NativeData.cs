@@ -119,6 +119,7 @@ public sealed class NativeData
     public List<LibraryApp> Apps { get; private set; } = new List<LibraryApp>();
     public List<string> RecentKeys { get; private set; } = new List<string>();
     public List<string> FavoriteKeys { get; private set; } = new List<string>();
+    public List<string> PinnedAppKeys { get; private set; } = new List<string>();
     public int CurrentSourceId { get; private set; } = -1;
     public string WeatherText { get; private set; } = "";
     public string WeatherCity => "Oslo";
@@ -267,7 +268,7 @@ public sealed class NativeData
         text.Append('#');
         foreach (var app in Apps)
             text.Append(app.Id).Append(':').Append(app.Name).Append(':').Append(app.Asset).Append(':').Append(app.Background).Append('|');
-        text.Append('#').Append(string.Join("|", RecentKeys)).Append('#').Append(string.Join("|", FavoriteKeys));
+        text.Append('#').Append(string.Join("|", RecentKeys)).Append('#').Append(string.Join("|", FavoriteKeys)).Append('#').Append(string.Join("|", PinnedAppKeys));
         return text.ToString();
     }
     public void RefreshSources()
@@ -548,6 +549,7 @@ public sealed class NativeData
     {
         RecentKeys = preferences.RecentKeys.Where(Exists).Distinct().Take(12).ToList();
         FavoriteKeys = preferences.ManualFavorites ? preferences.FavoriteKeys.Where(Exists).Distinct().ToList() : Sources.Select(x => x.Action).Concat(preferences.Usage.Where(x => x.Key.StartsWith("app:") && x.Count > 0 && Exists(x.Key)).OrderByDescending(x => x.Count).ThenByDescending(x => x.LastUsed).Take(5).Select(x => x.Key)).Distinct().ToList();
+        PinnedAppKeys = preferences.ManualFavorites ? preferences.FavoriteKeys.Where(k => k.StartsWith("app:", StringComparison.Ordinal) && Exists(k)).Distinct().ToList() : new List<string>();
     }
     public void RecordLaunch(string key)
     {
@@ -586,6 +588,50 @@ public sealed class NativeData
             Save();
         }
     }
+    // Explicit user-managed app favorites: never backfills unpinned apps or usage history.
+    public void ToggleAppFavorite(string key)
+    {
+        lock (gate)
+        {
+            if (string.IsNullOrWhiteSpace(key) || !key.StartsWith("app:", StringComparison.Ordinal) || !Exists(key))
+                return;
+            if (!preferences.ManualFavorites)
+            {
+                preferences.FavoriteKeys = new List<string>();
+                preferences.ManualFavorites = true;
+            }
+            if (!preferences.FavoriteKeys.Remove(key))
+                preferences.FavoriteKeys.Add(key);
+            RebuildKeys();
+            Save();
+        }
+    }
+
+    // Reorders an explicit app favorite strictly among other pinned apps (skipping legacy hdmi keys).
+    public void MoveAppFavorite(string key, int delta)
+    {
+        lock (gate)
+        {
+            if (string.IsNullOrWhiteSpace(key) || !key.StartsWith("app:", StringComparison.Ordinal) || !Exists(key) || delta == 0)
+                return;
+            if (!preferences.ManualFavorites)
+                return;
+            var appsOnly = preferences.FavoriteKeys.Where(k => k.StartsWith("app:", StringComparison.Ordinal) && Exists(k)).Distinct().ToList();
+            int from = appsOnly.IndexOf(key);
+            if (from < 0)
+                return;
+            int to = Math.Clamp(from + delta, 0, appsOnly.Count - 1);
+            if (to == from)
+                return;
+            appsOnly.RemoveAt(from);
+            appsOnly.Insert(to, key);
+            var nonApps = preferences.FavoriteKeys.Where(k => !k.StartsWith("app:", StringComparison.Ordinal)).ToList();
+            preferences.FavoriteKeys = nonApps.Concat(appsOnly).ToList();
+            RebuildKeys();
+            Save();
+        }
+    }
+
     public void MoveFavorite(string key, int delta)
     {
         lock (gate)

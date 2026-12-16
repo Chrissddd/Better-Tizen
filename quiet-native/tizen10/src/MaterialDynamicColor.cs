@@ -66,6 +66,8 @@ internal static class MaterialExpressive
         string id = (appId ?? action ?? "").ToLowerInvariant();
         if (id.Contains("playstation") || id.Contains("ps5"))
             return new Color(0.22f, 0.44f, 0.98f, 1f);
+        if (id.Contains("nintendo") || id.Contains("switch"))
+            return new Color(0.90f, 0.18f, 0.28f, 1f);
         if (id.Contains("nuvio"))
             return new Color(0.55f, 0.34f, 0.98f, 1f);
         if (id.Contains("netflix"))
@@ -75,7 +77,7 @@ internal static class MaterialExpressive
         if (id.Contains("skyshowtime"))
             return new Color(0.28f, 0.54f, 0.98f, 1f);
         if (id.Contains("apple"))
-            return new Color(0.45f, 0.62f, 0.96f, 1f);
+            return new Color(0.56f, 0.68f, 0.92f, 1f);
         if (!string.IsNullOrWhiteSpace(hexBackground))
         {
             var parsed = ParseHex(hexBackground);

@@ -67,6 +67,19 @@ public static class DataTests
    bool changed=restored.RefreshAsync().GetAwaiter().GetResult();
    Check(!changed&&restored.Apps.Count==knownApps&&restored.RecentKeys.SequenceEqual(recentBefore),"Failed background refresh keeps inventory and reports no change");
    Check(restored.LastError.Contains("Apps:"),"Failed background refresh records an app discovery error");
+   // Strict manual app favorites: fresh state has zero pinned apps, pinning never backfills usage history, and unpinning removes completely.
+   string cleanRoot=Path.Combine(root,"clean");Directory.CreateDirectory(cleanRoot);
+   string cleanState=Path.Combine(cleanRoot,"state.json");
+   var strict=new NativeData(cleanRoot,cleanState);Discovery(strict,sources,apps);
+   strict.RecordLaunch("app:IkWsFHtOY9.Stremio");strict.RecordLaunch("app:rJeHak5zRg.Spotify");
+   Check(strict.PinnedAppKeys.Count==0,"Fresh state with usage history must not fabricate pinned favorite apps");
+   strict.ToggleAppFavorite("app:NuvioTV001.NuvioTV");
+   Check(strict.PinnedAppKeys.SequenceEqual(new[]{"app:NuvioTV001.NuvioTV"}),"Pinning one app adds only that app without backfilling usage");
+   strict.ToggleAppFavorite("app:IkWsFHtOY9.Stremio");
+   strict.MoveAppFavorite("app:IkWsFHtOY9.Stremio",-1);
+   Check(strict.PinnedAppKeys.SequenceEqual(new[]{"app:IkWsFHtOY9.Stremio","app:NuvioTV001.NuvioTV"}),"MoveAppFavorite reorders strictly among pinned apps");
+   strict.ToggleAppFavorite("app:IkWsFHtOY9.Stremio");strict.ToggleAppFavorite("app:NuvioTV001.NuvioTV");
+   Check(strict.PinnedAppKeys.Count==0,"Unpinning all favorites leaves PinnedAppKeys empty");
    Console.WriteLine("PASS "+checks+" native data checks");return 0;
   }finally{Directory.Delete(root,true);}
  }

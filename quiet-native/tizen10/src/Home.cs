@@ -56,13 +56,14 @@ public sealed class QuietHome : NUIApplication
 
     sealed class Slot
     {
-        public View Card, FocusRing, Underglow, Bar, Thumb, StatusDot;
-        public ImageView Icon;
-        public TextLabel Label, Value;
-        public string Name, Action, Description, Kicker, CtaText;
+        public View Card, FocusRing, Underglow, Bar, Thumb, StatusDot, Cta;
+        public ImageView CtaIcon;
+        public TextLabel Label, Value, CtaLabel;
+        public string Name, Action, Description;
         public RuntimeCard Entry;
         public MaterialPalette Palette;
-        public bool Source, Connected, Circle, HeroAction;
+        public bool Source, Connected, Circle, BigInput;
+        public float BaseTiltY;
         public int Row, Col, X, Y, W, H, Page, LabelY;
     }
 
@@ -70,9 +71,6 @@ public sealed class QuietHome : NUIApplication
     {
         public int Key, Page, Version, Source;
         public View Root, Aura, RailContainer;
-        public View HeroCard, HeroScallop, HeroCta, HeroStatusDot, HeroArtHost;
-        public ImageView HeroScallopIcon, HeroCtaIcon;
-        public TextLabel HeroKicker, HeroTitle, HeroSub, HeroCtaLabel;
         public Scene3DPrism Prism3D;
         public LottieAnimationView WeatherLottie;
         public string WeatherLottieKey = "";
@@ -110,9 +108,9 @@ public sealed class QuietHome : NUIApplication
     string libraryError = "";
     TextLabel clock, dateLine, notice, detail, footerRight;
     TextLabel[] tabs;
-    Animation focusAnimation, railAnimation, heroAnimation;
+    Animation focusAnimation, railAnimation;
     bool fontLoaded, outfitLoaded;
-    int page, selected = -1, area = 1, lastSource, lastRailIndex;
+    int page, selected = -1, area = 1, lastSource, lastInputIndex = -1, lastRailIndex = -1;
     string editing = "";
     long buildMilliseconds;
     int currentVolume = -1, currentMute = -1;
@@ -141,8 +139,8 @@ public sealed class QuietHome : NUIApplication
 
     // Home Prism Stage geometry (1920x1080, 84px margin)
     const int Margin = 84;
-    const int HeroX = 84, HeroY = 194, HeroW = 824, HeroH = 420, HeroRadius = 42;
-    const int RailY = 762, RailCardW = 248, RailCardH = 148, RailGap = 24, RailRadius = 30;
+    const int InputHeaderY = 136, InputTopY = 204, InputH = 396, InputRadius = 40;
+    const int RailHeaderY = 696, RailY = 762, RailCardW = 248, RailCardH = 148, RailGap = 24, RailRadius = 30;
     const int CircleSize = 148;
     const int GridCardW = 320, GridCardH = 180, GridPitchX = 352, GridTop = 224, GridPitchY = 250, GridRadius = 24;
     const int TileW = 408, TileH = 296, TilePitchX = 440, TilePitchY = 328, TileTop = 230, TileRadius = 30, BarWidth = 352;
@@ -519,11 +517,14 @@ public sealed class QuietHome : NUIApplication
     {
         if (page != 0)
             return 0;
-        int src = slots.FindIndex(slot => slot.Row == 0 && slot.Action == "hdmi:" + lastSource);
-        if (src >= 0)
-            return src;
-        int first = slots.FindIndex(slot => slot.Row == 0);
-        return first >= 0 ? first : 0;
+        int activeInput = slots.FindIndex(slot => slot.Row == -1 && slot.Action == "hdmi:" + lastSource);
+        if (activeInput >= 0)
+            return activeInput;
+        int firstInput = slots.FindIndex(slot => slot.Row == -1);
+        if (firstInput >= 0)
+            return firstInput;
+        int firstRail = slots.FindIndex(slot => slot.Row == 0);
+        return firstRail >= 0 ? firstRail : 0;
     }
 
     static string ShortDateText(DateTime now) =>
@@ -685,7 +686,6 @@ public sealed class QuietHome : NUIApplication
         var stopwatch = Stopwatch.StartNew();
         StopFocusAnimation();
         StopRailAnimation();
-        StopHeroAnimation();
         int key = PageKey();
         if (!pages.TryGetValue(key, out var view) || IsStale(view))
         {
@@ -709,8 +709,13 @@ public sealed class QuietHome : NUIApplication
         if (selected < 0)
             selected = DefaultSelection();
         selected = slots.Count == 0 ? -1 : Math.Max(0, Math.Min(selected, slots.Count - 1));
-        if (page == 0 && selected >= 0 && slots[selected].Row == 0)
-            lastRailIndex = selected;
+        if (page == 0 && selected >= 0)
+        {
+            if (slots[selected].Row == -1)
+                lastInputIndex = selected;
+            else if (slots[selected].Row == 0)
+                lastRailIndex = selected;
+        }
         UpdateFocus(false);
         UpdateHeader();
         buildMilliseconds = stopwatch.ElapsedMilliseconds;
@@ -753,6 +758,8 @@ public sealed class QuietHome : NUIApplication
         }
         if (focused != null && view.Slots.Contains(focused))
             focused = null;
+        if (view.Prism3D?.View != null)
+            view.Root.Remove(view.Prism3D.View);
         view.Prism3D?.Dispose();
         foreach (var cached in artworkCache.Values)
             if (cached.Owner == view)
@@ -1015,7 +1022,9 @@ public sealed class QuietHome : NUIApplication
         view.FooterRight.HorizontalAlignment = HorizontalAlignment.End;
     }
 
-    // ---- Home (Konsept 1 — Material 3 Expressive · Prism Stage + Snoopy) -----
+    // ---- Home (Material 3 Expressive · Prism Stage + Snoopy) ----------------
+    // Upper large 3D frosted-glass cards hold ONLY HDMI inputs (never duplicated below).
+    // Bottom spring rail holds ONLY apps explicitly pinned as favorites, plus All Apps.
     void BuildHome()
     {
         var view = building;
@@ -1025,138 +1034,65 @@ public sealed class QuietHome : NUIApplication
         ambient.Attach(wallpaper);
         ambientHost = view;
 
-        // 2. Dynamic Color Aurora Layer (reacts live to focused app/input brand color).
+        // 2. Dynamic Color Aurora Layer (reacts live to focused input or favorite app).
         view.Aura = Add(new View { Size2D = new Size2D(1920, 1080) });
 
         // 3. Hardware 3D glTF 2.0 PBR Glass Prism (full-scale sculpture without Snoopy;
-        //    refined floating 3D crystal accent in the corner of the Hero stage with Snoopy).
+        //    refined floating 3D crystal accent at top-right beneath the clock with Snoopy).
         string glbPath = Root + "models/m3-prism.glb";
         if (!ambient.HasMedia)
         {
             view.Prism3D = new Scene3DPrism(glbPath, 1040, 120, 740, 560);
             if (view.Prism3D.View != null)
-                Add(view.Prism3D.View);
+                building.Root.Add(view.Prism3D.View);
+        }
+        else
+        {
+            view.Prism3D = new Scene3DPrism(glbPath, 1920 - Margin - 144, 134, 144, 144);
+            if (view.Prism3D.View != null)
+                building.Root.Add(view.Prism3D.View);
         }
 
-        // 4. Proven directional scrims: left protects Hero legibility, right keeps Snoopy vivid!
+        // 4. Proven directional scrims: left protects Input card legibility, right keeps Snoopy vivid!
         Scrim(0, 0, 1920, 180, false, new[] { 0f, 1f }, new[] { .54f, 0f });
         Scrim(0, 0, 1080, 1080, true, new[] { 0f, .55f, 1f }, new[] { .62f, .24f, 0f });
         Scrim(0, 580, 1920, 500, false, new[] { 0f, .42f, 1f }, new[] { 0f, .64f, .96f });
 
-        // 5. Center-Left 3D Tilted Frosted-Glass Hero Spotlight Card
-        var hero = new View
+        // 5. Upper-Left Stage: Large 3D Frosted-Glass HDMI Input Cards (Row = -1)
+        Text("Innganger", Margin, InputHeaderY, 420, 34, 22, Fade(.86f), "Semibold");
+        var inputs = BuildHomeInputItems();
+        if (inputs.Count == 0)
         {
-            Position = new Position(HeroX + HeroW / 2f, HeroY + HeroH / 2f, 0),
-            Size2D = new Size2D(HeroW, HeroH),
-            PivotPoint = new Position(.5f, .5f, .5f),
-            PositionUsesPivotPoint = true,
-            BackgroundColor = new Color(0.08f, 0.12f, 0.24f, 0.78f),
-            CornerRadius = new Vector4(HeroRadius, HeroRadius, HeroRadius, HeroRadius),
-            BorderlineWidth = 1.5f,
-            BorderlineColor = new Color(0.75f, 0.86f, 1f, 0.30f),
-            BorderlineOffset = -1,
-            BoxShadow = new Shadow(56, new Color(0, 0, 0, .64f), new Vector2(-12, 24), new Vector2(0, 0))
-        };
-        // Subtle 3D spatial perspective tilt (Material 3 Expressive Prism Stage!)
-        try { hero.Orientation = new Rotation(new Radian(0.085f), Vector3.YAxis); } catch { }
-        MaterialExpressive.TryApplyGlassBlur(hero, 28f);
-        Add(hero);
-        view.HeroCard = hero;
+            var emptyCard = CardView(Margin, InputTopY, 540, 188, 36, GlassTile, glass: true);
+            emptyCard.Add(MaterialIcon("settings_input_hdmi", 32, 34, 38, Fade(.78f)));
+            emptyCard.Add(Label("Ingen HDMI-innganger funnet", 32, 86, 476, 38, 28, White, "Semibold"));
+            emptyCard.Add(Label("Koble til en enhet eller sjekk Innstillinger.", 32, 128, 476, 30, 18, Fade(.62f), "Medium"));
+        }
+        else
+        {
+            int count = Math.Min(inputs.Count, 4);
+            int cardW = count == 1 ? 824 : count == 2 ? 396 : count == 3 ? 304 : 262;
+            int gap = count == 1 ? 0 : count == 2 ? 32 : count == 3 ? 26 : 22;
+            float baseTiltY = count == 1 ? 0.08f : 0.055f;
 
-        // Subtle diagonal glass top-specular highlight
-        hero.Add(new View
-        {
-            Size2D = new Size2D(HeroW, HeroH / 2),
-            CornerRadius = new Vector4(HeroRadius, HeroRadius, 0, 0),
-            Background = LinearGradientMap(false, new[] { 0f, 1f }, new[] { new Color(1, 1, 1, .11f), Clear })
-        });
-
-        // If Snoopy is present, place a sleek floating 3D PBR crystal accent top-right inside Hero
-        if (ambient.HasMedia)
-        {
-            view.Prism3D = new Scene3DPrism(glbPath, HeroW - 184, 18, 160, 160);
-            if (view.Prism3D.View != null)
-                hero.Add(view.Prism3D.View);
+            for (int i = 0; i < count; i++)
+            {
+                var entry = inputs[i];
+                int x = Margin + i * (cardW + gap);
+                BuildBigInputCard(entry, i, x, InputTopY, cardW, InputH, count == 1, baseTiltY);
+            }
         }
 
-        // Material 3 Expressive scalloped organic badge + Google Material icon
-        var scallop = new ImageView
-        {
-            ResourceUrl = Root + "icons/m3-scallop.svg",
-            Position2D = new Position2D(46, 40),
-            Size2D = new Size2D(46, 46),
-            DesiredWidth = 92,
-            DesiredHeight = 92,
-            Color = new Color(0.50f, 0.72f, 1f, 1f),
-            FittingMode = FittingModeType.ShrinkToFit
-        };
-        hero.Add(scallop);
-        view.HeroScallop = scallop;
-
-        var scallopIcon = MaterialIcon("sports_esports", 12, 12, 22, InkDark);
-        scallop.Add(scallopIcon);
-        view.HeroScallopIcon = scallopIcon;
-
-        view.HeroKicker = Label("HDMI · Tilkoblet", 106, 46, 520, 34, 19, new Color(0.76f, 0.86f, 1f, 1f), "Semibold");
-        hero.Add(view.HeroKicker);
-
-        view.HeroTitle = Label("Quiet Home", 46, 108, 690, 92, 68, White, "Display");
-        hero.Add(view.HeroTitle);
-
-        view.HeroStatusDot = new View { Position2D = new Position2D(48, 222), Size2D = new Size2D(11, 11), BackgroundColor = ConnectedGreen, CornerRadius = new Vector4(6, 6, 6, 6) };
-        hero.Add(view.HeroStatusDot);
-        view.HeroSub = Label("Klar for avspilling", 70, 210, 560, 36, 23, Fade(.84f), "Medium");
-        hero.Add(view.HeroSub);
-
-        // Hero Brand Art Host (bottom-right of Hero Card)
-        view.HeroArtHost = new View { Position2D = new Position2D(HeroW - 220, HeroH - 134), Size2D = new Size2D(176, 98) };
-        hero.Add(view.HeroArtHost);
-
-        // Hero Action Row (Row = -1, reachable via Up from bottom rail!)
-        // Primary Pill CTA + 3 Circular Material 3 Expressive Quick-Control Buttons
-        int ctaW = 296, ctaH = 62, ctaX = 46, ctaY = 306;
-        var ctaCard = CardView(ctaX, ctaY, ctaW, ctaH, 31, White, hero);
-        ctaCard.BorderlineWidth = 0;
-        var ctaIcon = MaterialIcon("play_arrow", 26, 19, 24, InkDark);
-        ctaCard.Add(ctaIcon);
-        var ctaLabel = Label("Åpne", 56, 0, ctaW - 76, ctaH, 21, InkDark, "Semibold");
-        ctaCard.Add(ctaLabel);
-        var ctaRing = AddRing(ctaCard, ctaW, ctaH, 31, 6, 3);
-        view.HeroCta = ctaCard;
-        view.HeroCtaIcon = ctaIcon;
-        view.HeroCtaLabel = ctaLabel;
-        building.Slots.Add(new Slot
-        {
-            Card = ctaCard,
-            FocusRing = ctaRing,
-            Icon = ctaIcon,
-            Label = ctaLabel,
-            Name = "Start valgt",
-            Action = "hero:primary",
-            Description = "Åpne eller bytt til valgt kort",
-            HeroAction = true,
-            Row = -1,
-            Col = 0,
-            X = ctaX,
-            Y = ctaY,
-            W = ctaW,
-            H = ctaH,
-            Page = 0
-        });
-
-        BuildHeroCircleButton(hero, "Volum", "quick:volume", "volume_up", ctaX + ctaW + 18, ctaY, 1);
-        BuildHeroCircleButton(hero, "Lysstyrke", "quick:brightness", "light_mode", ctaX + ctaW + 18 + 76, ctaY, 2);
-        BuildHeroCircleButton(hero, "Innstillinger", "page:2", "settings", ctaX + ctaW + 18 + 152, ctaY, 3);
-
-        // 6. Bottom Material 3 Expressive Spring Rail (Row = 0)
-        Text("Innganger og favoritter", Margin, 696, 560, 34, 22, Fade(.86f), "Semibold");
+        // 6. Bottom Expressive Spring Rail: Strictly Pinned Favorite Apps + All Apps (Row = 0)
+        Text("Favoritter", Margin, RailHeaderY, 420, 34, 22, Fade(.86f), "Semibold");
 
         var railViewport = Add(new View { Position2D = new Position2D(0, RailY - 30), Size2D = new Size2D(1920, 270) });
         var railContainer = new View { Position2D = new Position2D(0, 0), Size2D = new Size2D(4800, 270) };
         railViewport.Add(railContainer);
         view.RailContainer = railContainer;
 
-        var items = BuildHomeRailItems();
+        var items = BuildHomeFavoriteItems();
+        int pinnedCount = items.Count(item => !item.AllApps);
         int cursorX = Margin;
         for (int i = 0; i < items.Count; i++)
         {
@@ -1168,7 +1104,6 @@ public sealed class QuietHome : NUIApplication
             int localY = 30;
             var palette = MaterialExpressive.FromBrand(entry.Action, entry.App?.Id, entry.App?.Background);
 
-            // Colored ambient underglow behind card (only visible on focus)
             var underglow = new View
             {
                 Position2D = new Position2D(cursorX + 16, localY + h - 18),
@@ -1189,20 +1124,6 @@ public sealed class QuietHome : NUIApplication
                 cntLbl.HorizontalAlignment = HorizontalAlignment.Center;
                 card.Add(cntLbl);
             }
-            else if (entry.Source && entry.App != null && entry.App.Asset == "brands/playstation5.svg")
-            {
-                card.Add(new ImageView { ResourceUrl = Root + "brands/source-playstation-bg.svg", Size2D = new Size2D(w, h), CornerRadius = new Vector4(r, r, r, r) });
-                AddBrandImage(card, "brands/playstation.svg", 32, h / 2 - 20, 40, 40);
-                AddBrandImage(card, "brands/playstation5.svg", 84, h / 2 - 14, 128, 29);
-            }
-            else if (entry.Source && entry.App != null && entry.App.Asset == "brands/appletv.svg")
-            {
-                AddBrandImage(card, "brands/appletv.svg", w / 2 - 58, h / 2 - 58, 116, 116);
-            }
-            else if (entry.Source)
-            {
-                card.Add(MaterialIcon("settings_input_hdmi", w / 2 - 24, h / 2 - 24, 48, White));
-            }
             else if (entry.App != null)
             {
                 AddAppArtwork(card, entry.App, w, h, r);
@@ -1222,17 +1143,6 @@ public sealed class QuietHome : NUIApplication
                 Background = LinearGradientMap(false, new[] { 0f, 1f }, new[] { new Color(1, 1, 1, .12f), Clear })
             });
 
-            if (entry.Source)
-            {
-                card.Add(new View
-                {
-                    Position2D = new Position2D(w - 24, 16),
-                    Size2D = new Size2D(10, 10),
-                    BackgroundColor = entry.Connected ? ConnectedGreen : Fade(.30f),
-                    CornerRadius = new Vector4(5, 5, 5, 5)
-                });
-            }
-
             var ring = AddRing(card, w, h, r, 8, 4);
             int labelY = localY + h + 18;
             TextLabel lbl = null;
@@ -1242,13 +1152,6 @@ public sealed class QuietHome : NUIApplication
                 lbl.HorizontalAlignment = HorizontalAlignment.Center;
                 railContainer.Add(lbl);
             }
-
-            string kicker = entry.AllApps ? "Appbibliotek · " + library.Count(a => !a.Utility) + " apper"
-                : entry.Source ? "HDMI " + entry.Port + " · " + (entry.Connected ? "Tilkoblet" : "Hvilemodus")
-                : "Strømming · Favoritt";
-            string ctaText = entry.AllApps ? "Utforsk alle apper"
-                : entry.Source ? "Bytt til HDMI " + entry.Port
-                : "Åpne " + entry.Name;
 
             building.Slots.Add(new Slot
             {
@@ -1261,10 +1164,6 @@ public sealed class QuietHome : NUIApplication
                 Name = entry.Name,
                 Action = entry.Action,
                 Description = entry.Description,
-                Kicker = kicker,
-                CtaText = ctaText,
-                Source = entry.Source,
-                Connected = entry.Connected,
                 Circle = isCircle,
                 Row = 0,
                 Col = i,
@@ -1277,67 +1176,243 @@ public sealed class QuietHome : NUIApplication
             });
             cursorX += w + RailGap;
         }
+
+        if (pinnedCount == 0)
+        {
+            int hintX = cursorX + 16;
+            railContainer.Add(Label("Ingen favoritter valgt ennå", hintX, 56, 760, 36, 23, Fade(.88f), "Semibold"));
+            railContainer.Add(Label("Åpne Alle apper og hold OK på en app for å feste den her.", hintX, 96, 860, 30, 19, Fade(.56f), "Medium"));
+        }
     }
 
-    void BuildHeroCircleButton(View hero, string name, string action, string iconName, int x, int y, int col)
+    void BuildBigInputCard(RuntimeCard entry, int col, int x, int y, int w, int h, bool wide, float baseTiltY)
     {
-        int s = 62;
-        var btn = CardView(x, y, s, s, 31, new Color(1, 1, 1, .12f), hero);
-        btn.BorderlineColor = Fade(.24f);
-        var ic = MaterialIcon(iconName, 19, 19, 24, White);
-        btn.Add(ic);
-        var ring = AddRing(btn, s, s, 31, 6, 3);
+        var palette = MaterialExpressive.FromBrand(entry.Action, entry.Name, entry.App?.Background);
+
+        // Ambient colored underglow (fades in when focused)
+        var underglow = Add(new View
+        {
+            Position2D = new Position2D(x + 28, y + h - 22),
+            Size2D = new Size2D(w - 56, 30),
+            BackgroundColor = palette.FocusGlow,
+            CornerRadius = new Vector4(15, 15, 15, 15),
+            Opacity = 0
+        });
+
+        var card = CardView(x, y, w, h, InputRadius, palette.HeroSurface, glass: true);
+        card.BorderlineWidth = 1.5f;
+        card.BorderlineColor = palette.HeroBorder;
+        card.BoxShadow = new Shadow(52, new Color(0, 0, 0, .62f), new Vector2(-10, 22), new Vector2(0, 0));
+        try { card.Orientation = new Rotation(new Radian(baseTiltY), Vector3.YAxis); } catch { }
+
+        // Diagonal top glass specular highlight
+        card.Add(new View
+        {
+            Size2D = new Size2D(w, h / 2),
+            CornerRadius = new Vector4(InputRadius, InputRadius, 0, 0),
+            Background = LinearGradientMap(false, new[] { 0f, 1f }, new[] { new Color(1, 1, 1, .11f), Clear })
+        });
+
+        string lowerName = (entry.Name ?? "").ToLowerInvariant();
+        string iconName = lowerName.Contains("playstation") || lowerName.Contains("ps5") || lowerName.Contains("switch") || lowerName.Contains("xbox")
+            ? "sports_esports"
+            : "settings_input_hdmi";
+
+        int pad = wide ? 44 : w >= 360 ? 28 : 22;
+        int scallopSize = wide ? 46 : 40;
+        var scallop = new ImageView
+        {
+            ResourceUrl = Root + "icons/m3-scallop.svg",
+            Position2D = new Position2D(pad, wide ? 38 : 24),
+            Size2D = new Size2D(scallopSize, scallopSize),
+            DesiredWidth = scallopSize * 2,
+            DesiredHeight = scallopSize * 2,
+            Color = palette.Primary,
+            FittingMode = FittingModeType.ShrinkToFit
+        };
+        card.Add(scallop);
+        int innerIcon = wide ? 22 : 19;
+        scallop.Add(MaterialIcon(iconName, (scallopSize - innerIcon) / 2, (scallopSize - innerIcon) / 2, innerIcon, InkDark));
+
+        string ctaText = "Bytt til HDMI " + entry.Port;
+        View ctaPill;
+        ImageView ctaIcon;
+        TextLabel ctaLabel;
+
+        if (wide)
+        {
+            card.Add(Label("HDMI " + entry.Port + " · " + (entry.Connected ? "Tilkoblet" : "Hvilemodus"), pad + 60, 44, 480, 34, 19, palette.OnPrimaryContainer, "Semibold"));
+            card.Add(Label(entry.Name, pad, 108, 500, 84, 62, White, "Display"));
+            card.Add(new View
+            {
+                Position2D = new Position2D(pad + 2, 214),
+                Size2D = new Size2D(11, 11),
+                BackgroundColor = entry.Connected ? ConnectedGreen : Fade(.34f),
+                CornerRadius = new Vector4(6, 6, 6, 6)
+            });
+            card.Add(Label(entry.Connected ? "Tilkoblet og klar" : "Hvilemodus", pad + 24, 202, 460, 36, 22, Fade(.82f), "Medium"));
+            AddBigInputArtwork(card, entry, w - 260, 96, 216, 176);
+
+            int ctaW = 304, ctaH = 56, ctaY = h - 92;
+            ctaPill = new View
+            {
+                Position2D = new Position2D(pad, ctaY),
+                Size2D = new Size2D(ctaW, ctaH),
+                BackgroundColor = new Color(1, 1, 1, .14f),
+                CornerRadius = new Vector4(ctaH / 2, ctaH / 2, ctaH / 2, ctaH / 2),
+                BorderlineWidth = 1,
+                BorderlineColor = Fade(.22f),
+                BorderlineOffset = -1
+            };
+            ctaIcon = MaterialIcon("play_arrow", 24, 16, 24, White);
+            ctaLabel = Label(ctaText, 54, 0, ctaW - 72, ctaH, 20, White, "Semibold");
+            ctaPill.Add(ctaIcon);
+            ctaPill.Add(ctaLabel);
+            card.Add(ctaPill);
+        }
+        else
+        {
+            card.Add(Label("HDMI " + entry.Port, pad + scallopSize + 12, 28, 120, 32, 18, palette.OnPrimaryContainer, "Semibold"));
+            if (w >= 340)
+            {
+                string statusText = entry.Connected ? "Tilkoblet" : "Hvilemodus";
+                var statusLbl = Label(statusText, w - pad - 120, 28, 120, 32, 16, entry.Connected ? ConnectedGreen : Fade(.54f), "Semibold");
+                statusLbl.HorizontalAlignment = HorizontalAlignment.End;
+                card.Add(statusLbl);
+                int dotOffset = entry.Connected ? 88 : 108;
+                card.Add(new View
+                {
+                    Position2D = new Position2D(w - pad - dotOffset, 39),
+                    Size2D = new Size2D(9, 9),
+                    BackgroundColor = entry.Connected ? ConnectedGreen : Fade(.34f),
+                    CornerRadius = new Vector4(5, 5, 5, 5)
+                });
+            }
+            else
+            {
+                card.Add(new View
+                {
+                    Position2D = new Position2D(w - pad - 11, 38),
+                    Size2D = new Size2D(11, 11),
+                    BackgroundColor = entry.Connected ? ConnectedGreen : Fade(.34f),
+                    CornerRadius = new Vector4(6, 6, 6, 6)
+                });
+            }
+
+            AddBigInputArtwork(card, entry, pad, 84, w - pad * 2, 122);
+
+            float titleSize = w >= 360 ? 38f : w >= 300 ? 31f : 26f;
+            card.Add(Label(entry.Name, pad, 218, w - pad * 2, 48, titleSize, White, "Display"));
+            card.Add(Label(entry.Connected ? "Tilkoblet og klar" : "Hvilemodus", pad, 266, w - pad * 2, 28, 18, Fade(.74f), "Medium"));
+
+            int ctaW = w - pad * 2, ctaH = 50, ctaY = h - 78;
+            ctaPill = new View
+            {
+                Position2D = new Position2D(pad, ctaY),
+                Size2D = new Size2D(ctaW, ctaH),
+                BackgroundColor = new Color(1, 1, 1, .14f),
+                CornerRadius = new Vector4(ctaH / 2, ctaH / 2, ctaH / 2, ctaH / 2),
+                BorderlineWidth = 1,
+                BorderlineColor = Fade(.22f),
+                BorderlineOffset = -1
+            };
+            ctaIcon = MaterialIcon("play_arrow", 18, 14, 22, White);
+            ctaLabel = Label(ctaText, 46, 0, ctaW - 58, ctaH, w >= 340 ? 19 : 17, White, "Semibold");
+            ctaPill.Add(ctaIcon);
+            ctaPill.Add(ctaLabel);
+            card.Add(ctaPill);
+        }
+
+        var ring = AddRing(card, w, h, InputRadius, 8, 4);
         building.Slots.Add(new Slot
         {
-            Card = btn,
+            Card = card,
             FocusRing = ring,
-            Icon = ic,
-            Name = name,
-            Action = action,
-            Description = action == "page:2" ? "Åpne hurtiginnstillinger" : action == "quick:volume" ? "Juster TV-volum" : "Juster lysstyrke",
-            Circle = true,
-            HeroAction = true,
+            Underglow = underglow,
+            Cta = ctaPill,
+            CtaIcon = ctaIcon,
+            CtaLabel = ctaLabel,
+            Entry = entry,
+            Palette = palette,
+            Name = entry.Name,
+            Action = entry.Action,
+            Description = entry.Description,
+            Source = true,
+            Connected = entry.Connected,
+            BigInput = true,
+            BaseTiltY = baseTiltY,
             Row = -1,
             Col = col,
             X = x,
             Y = y,
-            W = s,
-            H = s,
+            W = w,
+            H = h,
             Page = 0
         });
     }
 
-    List<RuntimeCard> BuildHomeRailItems()
+    void AddBigInputArtwork(View card, RuntimeCard entry, int x, int y, int w, int h)
+    {
+        var app = entry.App;
+        if (app != null && app.Asset == "brands/playstation5.svg")
+        {
+            int ps = w >= 280 ? 48 : 36;
+            int wordW = w >= 280 ? 174 : 132;
+            int wordH = w >= 280 ? 39 : 30;
+            int gap = w >= 280 ? 16 : 10;
+            int totalW = ps + gap + wordW;
+            int startX = x + Math.Max(0, (w - totalW) / 2);
+            AddBrandImage(card, "brands/playstation.svg", startX, y + (h - ps) / 2, ps, ps);
+            AddBrandImage(card, "brands/playstation5.svg", startX + ps + gap, y + (h - wordH) / 2, wordW, wordH);
+        }
+        else if (app != null && app.Asset == "brands/appletv.svg")
+        {
+            int side = Math.Min(h, w >= 280 ? 124 : 98);
+            AddBrandImage(card, "brands/appletv.svg", x + (w - side) / 2, y + (h - side) / 2, side, side);
+        }
+        else
+        {
+            int box = Math.Min(h - 16, 82);
+            var badge = new View
+            {
+                Position2D = new Position2D(x + (w - box) / 2, y + (h - box) / 2),
+                Size2D = new Size2D(box, box),
+                BackgroundColor = new Color(1, 1, 1, .10f),
+                CornerRadius = new Vector4(24, 24, 24, 24),
+                BorderlineWidth = 1,
+                BorderlineColor = Fade(.18f),
+                BorderlineOffset = -1
+            };
+            badge.Add(MaterialIcon("settings_input_hdmi", (box - 40) / 2, (box - 40) / 2, 40, White));
+            card.Add(badge);
+        }
+    }
+
+    List<RuntimeCard> BuildHomeInputItems()
     {
         var list = new List<RuntimeCard>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        // Active/connected HDMI inputs first (matches Konsept 1 spotlight!)
-        foreach (var src in data.Sources.OrderByDescending(s => s.Id == lastSource).ThenByDescending(s => s.Connected))
+        foreach (var src in data.Sources.OrderByDescending(s => s.Id == lastSource).ThenByDescending(s => s.Connected).ThenBy(s => s.Port))
         {
             var card = ResolveCard("hdmi:" + src.Id);
             if (card != null && seen.Add(card.Action))
                 list.Add(card);
         }
-        foreach (var key in data.FavoriteKeys)
+        return list;
+    }
+
+    // Strictly user-pinned app favorites only (never HDMI inputs, never usage auto-fill).
+    List<RuntimeCard> BuildHomeFavoriteItems()
+    {
+        var list = new List<RuntimeCard>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var key in data.PinnedAppKeys)
         {
-            if (list.Count >= 10)
-                break;
-            if (!key.StartsWith("app:"))
+            if (!key.StartsWith("app:", StringComparison.Ordinal))
                 continue;
             var card = ResolveCard(key);
             if (card != null && seen.Add(card.Action))
                 list.Add(card);
-        }
-        foreach (var app in library)
-        {
-            if (list.Count >= 8)
-                break;
-            if (!app.Utility && seen.Add("app:" + app.Id))
-            {
-                var card = ResolveCard("app:" + app.Id);
-                if (card != null)
-                    list.Add(card);
-            }
         }
         int total = library.Count(a => !a.Utility);
         list.Add(new RuntimeCard
@@ -1350,97 +1425,14 @@ public sealed class QuietHome : NUIApplication
         return list;
     }
 
-    void UpdateHeroSpotlight(Slot railSlot, bool animate)
+    void UpdateDynamicAtmosphere(Slot activeSlot)
     {
-        if (shown == null || shown.Page != 0 || railSlot == null || railSlot.Row != 0)
+        if (shown == null || shown.Page != 0 || activeSlot == null)
             return;
-        var pal = railSlot.Palette ?? MaterialExpressive.FromBrand(railSlot.Action, railSlot.Entry?.App?.Id, railSlot.Entry?.App?.Background);
-        SetText(shown.HeroKicker, railSlot.Kicker);
-        SetText(shown.HeroTitle, railSlot.Entry != null && railSlot.Entry.AllApps ? "Alle apper" : railSlot.Name);
-        string sub = railSlot.Entry != null && railSlot.Entry.AllApps
-            ? railSlot.Description
-            : railSlot.Source
-                ? (railSlot.Connected ? "Tilkoblet og klar · Klar på HDMI " + railSlot.Entry.Port : "Hvilemodus · Slå på enheten på HDMI " + railSlot.Entry.Port)
-                : railSlot.Description + " · Hold OK for favoritter";
-        SetText(shown.HeroSub, sub);
-        SetText(shown.HeroCtaLabel, railSlot.CtaText);
-
-        if (shown.HeroStatusDot != null)
-            shown.HeroStatusDot.BackgroundColor = railSlot.Source ? (railSlot.Connected ? ConnectedGreen : Fade(.35f)) : pal.Primary;
-        if (shown.HeroScallop != null)
-            shown.HeroScallop.Color = pal.Primary;
-        if (shown.HeroScallopIcon != null)
-        {
-            string iconName = railSlot.Entry != null && railSlot.Entry.AllApps ? "apps"
-                : railSlot.Source && (railSlot.Name.ToLowerInvariant().Contains("playstation") || railSlot.Name.ToLowerInvariant().Contains("ps5")) ? "sports_esports"
-                : railSlot.Source ? "settings_input_hdmi"
-                : "tv";
-            string path = Root + "icons/m3-" + iconName + ".svg";
-            if (File.Exists(path))
-                shown.HeroScallopIcon.ResourceUrl = path;
-        }
-        if (shown.HeroKicker != null)
-            shown.HeroKicker.TextColor = pal.OnPrimaryContainer;
-        if (shown.HeroCard != null)
-        {
-            shown.HeroCard.BackgroundColor = pal.HeroSurface;
-            shown.HeroCard.BorderlineColor = pal.HeroBorder;
-        }
+        var pal = activeSlot.Palette ?? MaterialExpressive.FromBrand(activeSlot.Action, activeSlot.Source ? activeSlot.Name : activeSlot.Entry?.App?.Id, activeSlot.Entry?.App?.Background);
         if (shown.Aura != null)
-        {
             shown.Aura.Background = LinearGradientMap(true, new[] { 0f, .48f, 1f }, new[] { pal.AuraStrong, pal.AuraSoft, Clear });
-        }
         shown.Prism3D?.SetTint(pal);
-
-        // Update Hero bottom-right brand badge
-        if (shown.HeroArtHost != null)
-        {
-            while (shown.HeroArtHost.ChildCount > 0)
-            {
-                var child = shown.HeroArtHost.GetChildAt(0);
-                shown.HeroArtHost.Remove(child);
-                child.Dispose();
-            }
-            var app = railSlot.Entry?.App;
-            if (app != null && app.Asset == "brands/playstation5.svg")
-            {
-                AddBrandImage(shown.HeroArtHost, "brands/playstation.svg", 108, 4, 54, 54);
-                AddBrandImage(shown.HeroArtHost, "brands/playstation5.svg", 26, 62, 140, 34);
-            }
-            else if (app != null && !string.IsNullOrWhiteSpace(app.Asset) && File.Exists(Root + app.Asset))
-            {
-                shown.HeroArtHost.Add(new ImageView
-                {
-                    ResourceUrl = Root + app.Asset,
-                    Position2D = new Position2D(16, 12),
-                    Size2D = new Size2D(150, 76),
-                    DesiredWidth = 300,
-                    DesiredHeight = 152,
-                    FittingMode = FittingModeType.ShrinkToFit,
-                    SamplingMode = SamplingModeType.BoxThenLanczos
-                });
-            }
-        }
-
-        // Subtle Material 3 Expressive 3D breathing pulse on Hero Card when switching focus
-        if (animate && shown.HeroCard != null)
-        {
-            StopHeroAnimation();
-            heroAnimation = new Animation(320)
-            {
-                EndAction = Animation.EndActions.StopFinal,
-                DefaultAlphaFunction = MaterialExpressive.ExpressiveSpring()
-            };
-            try
-            {
-                var kf = new KeyFrames();
-                kf.Add(0f, new Vector3(0.985f, 0.985f, 1f));
-                kf.Add(1f, new Vector3(1f, 1f, 1f));
-                heroAnimation.AnimateBetween(shown.HeroCard, "Scale", kf);
-                heroAnimation.Play();
-            }
-            catch { }
-        }
     }
 
     // ---- Apps (5x3 Grid with Material 3 Expressive Cards) --------------------
@@ -1477,6 +1469,24 @@ public sealed class QuietHome : NUIApplication
             int y = GridTop + (i / AppLibrary.Columns) * GridPitchY;
             var card = CardView(x, y, GridCardW, GridCardH, GridRadius, HexColor(app.Background));
             AddAppArtwork(card, app, GridCardW, GridCardH, GridRadius);
+            bool isPinned = data.PinnedAppKeys.Contains("app:" + app.Id);
+            if (isPinned)
+            {
+                var badge = new View
+                {
+                    Position2D = new Position2D(GridCardW - 96, 14),
+                    Size2D = new Size2D(82, 26),
+                    BackgroundColor = new Color(0.043f, 0.063f, 0.125f, 0.82f),
+                    CornerRadius = new Vector4(13, 13, 13, 13),
+                    BorderlineWidth = 1,
+                    BorderlineColor = Fade(.28f),
+                    BorderlineOffset = -1
+                };
+                var badgeLbl = Label("Favoritt", 0, 0, 82, 26, 13, White, "Semibold");
+                badgeLbl.HorizontalAlignment = HorizontalAlignment.Center;
+                badge.Add(badgeLbl);
+                card.Add(badge);
+            }
             var ring = AddRing(card, GridCardW, GridCardH, GridRadius);
             int labelY = y + GridCardH + 18;
             var label = Text(app.Name, x, labelY, GridCardW, 34, 22, Fade(.60f), "Medium");
@@ -1739,10 +1749,10 @@ public sealed class QuietHome : NUIApplication
         }
         optionViews.Clear();
         optionCommands.Clear();
-        bool pinned = data.FavoriteKeys.Contains(optionAction);
+        bool pinned = data.PinnedAppKeys.Contains(optionAction);
         var labels = new List<string> { pinned ? "Fjern fra favoritter" : "Fest til favoritter" };
         optionCommands.Add("pin");
-        if (pinned && data.FavoriteKeys.Count > 1)
+        if (pinned && data.PinnedAppKeys.Count > 1)
         {
             labels.Add("Flytt i favoritter");
             optionCommands.Add("move");
@@ -1806,9 +1816,25 @@ public sealed class QuietHome : NUIApplication
         CancelHold();
         if (command == "pin")
         {
-            data.ToggleFavorite(action);
+            bool wasPinned = data.PinnedAppKeys.Contains(action);
+            int prevCol = selected >= 0 && selected < slots.Count ? slots[selected].Col : 0;
+            data.ToggleAppFavorite(action);
             dataVersion++;
-            BuildPage(action);
+            if (page == 0 && wasPinned)
+            {
+                BuildPage();
+                var railSlots = slots.Where(s => s.Row == 0).OrderBy(s => s.Col).ToList();
+                if (railSlots.Count > 0)
+                {
+                    selected = slots.IndexOf(railSlots[Math.Clamp(prevCol, 0, railSlots.Count - 1)]);
+                    lastRailIndex = selected;
+                    UpdateFocus(false);
+                }
+            }
+            else
+            {
+                BuildPage(action);
+            }
         }
         if (command == "move")
         {
@@ -1824,7 +1850,7 @@ public sealed class QuietHome : NUIApplication
     {
         if (key == "Left" || key == "Right")
         {
-            data.MoveFavorite(optionAction, key == "Left" ? -1 : 1);
+            data.MoveAppFavorite(optionAction, key == "Left" ? -1 : 1);
             dataVersion++;
             page = 0;
             area = 1;
@@ -1975,11 +2001,6 @@ public sealed class QuietHome : NUIApplication
         if (railAnimation != null) { railAnimation.Stop(); railAnimation.Dispose(); railAnimation = null; }
     }
 
-    void StopHeroAnimation()
-    {
-        if (heroAnimation != null) { heroAnimation.Stop(); heroAnimation.Dispose(); heroAnimation = null; }
-    }
-
     void UpdateFocus(bool animate = true)
     {
         StopFocusAnimation();
@@ -2007,15 +2028,22 @@ public sealed class QuietHome : NUIApplication
         }
         if (page == 0)
         {
-            if (next != null && next.Row == 0)
+            if (next != null)
             {
-                lastRailIndex = selected;
-                UpdateHeroSpotlight(next, animate);
-                ScrollRailTo(next, animate);
+                if (next.Row == -1)
+                    lastInputIndex = selected;
+                else if (next.Row == 0)
+                {
+                    lastRailIndex = selected;
+                    ScrollRailTo(next, animate);
+                }
+                UpdateDynamicAtmosphere(next);
             }
-            else if (lastRailIndex >= 0 && lastRailIndex < slots.Count && slots[lastRailIndex].Row == 0)
+            else if (slots.Count > 0)
             {
-                UpdateHeroSpotlight(slots[lastRailIndex], false);
+                int fallbackIdx = lastInputIndex >= 0 && lastInputIndex < slots.Count ? lastInputIndex : DefaultSelection();
+                if (fallbackIdx >= 0 && fallbackIdx < slots.Count)
+                    UpdateDynamicAtmosphere(slots[fallbackIdx]);
             }
         }
         if (page == 2)
@@ -2024,7 +2052,9 @@ public sealed class QuietHome : NUIApplication
         if (editing != "")
             detailText = "Venstre / høyre justerer " + (editing == "volume" ? "volum" : "lysstyrke") + " · OK eller Tilbake for å fullføre";
         else if (next != null)
-            detailText = next.Name + " · " + next.Description;
+            detailText = page == 1 && data != null && data.PinnedAppKeys.Contains(next.Action)
+                ? next.Name + " · Favoritt · " + next.Description
+                : next.Name + " · " + next.Description;
         else if (area == 0)
             detailText = "Venstre / høyre bytter side · Ned går til innholdet";
         SetText(detail, detailText);
@@ -2075,28 +2105,35 @@ public sealed class QuietHome : NUIApplication
 
     void ApplySlotStyle(Slot s, bool f, Animation animation)
     {
-        float scale = f ? (s.HeroAction ? 1.07f : s.Circle ? 1.08f : s.Page == 2 ? 1.04f : s.Page == 1 ? 1.06f : 1.095f) : 1f;
-        int lift = f ? (s.HeroAction ? 2 : s.Page == 0 ? 12 : 4) : 0;
+        float scale = f ? (s.BigInput ? 1.045f : s.Circle ? 1.08f : s.Page == 2 ? 1.04f : s.Page == 1 ? 1.06f : 1.095f) : 1f;
+        int lift = f ? (s.BigInput ? 8 : s.Page == 0 ? 12 : 4) : 0;
         var size = new Vector3(scale, scale, 1);
         var position = new Position(s.X + s.W / 2f, s.Y + s.H / 2f - lift, 0);
         float ring = f ? 1f : 0f;
 
-        if (s.HeroAction && s.Circle)
+        if (s.BigInput && s.Cta != null)
         {
-            s.Card.BackgroundColor = f ? White : new Color(1, 1, 1, .12f);
-            if (s.Icon != null)
-                s.Icon.Color = f ? InkDark : White;
+            s.Cta.BackgroundColor = f ? White : new Color(1, 1, 1, .14f);
+            s.Cta.BorderlineWidth = f ? 0 : 1;
+            if (s.CtaIcon != null)
+                s.CtaIcon.Color = f ? InkDark : White;
+            if (s.CtaLabel != null)
+                s.CtaLabel.TextColor = f ? InkDark : White;
         }
         if (s.Underglow != null)
-            s.Underglow.Opacity = f ? 0.65f : 0f;
+            s.Underglow.Opacity = f ? (s.BigInput ? 0.72f : 0.65f) : 0f;
         s.Card.BoxShadow = f
-            ? new Shadow(46, new Color(0, 0, 0, .74f), new Vector2(0, 20), new Vector2(0, 0))
-            : new Shadow(28, new Color(0, 0, 0, .48f), new Vector2(0, 12), new Vector2(0, 0));
+            ? new Shadow(54, new Color(0, 0, 0, .78f), new Vector2(s.BigInput ? -12 : 0, 22), new Vector2(0, 0))
+            : new Shadow(s.BigInput ? 48 : 28, new Color(0, 0, 0, s.BigInput ? .60f : .48f), new Vector2(s.BigInput ? -10 : 0, s.BigInput ? 20 : 12), new Vector2(0, 0));
 
-        // Material 3 Expressive 3D spatial tilt on focused Home rail cards
-        Rotation tilt = f && s.Page == 0 && s.Row == 0 && !s.Circle
-            ? new Rotation(new Radian(-0.045f), Vector3.XAxis)
-            : new Rotation(new Radian(0f), Vector3.XAxis);
+        // Material 3 Expressive 3D spatial tilt:
+        // Big Input cards rest at subtle Y-angle and gently turn toward the viewer when focused;
+        // Bottom favorite rail cards tilt smoothly along X-axis on focus.
+        Rotation tilt = s.BigInput
+            ? new Rotation(new Radian(f ? 0.015f : s.BaseTiltY), Vector3.YAxis)
+            : (f && s.Page == 0 && s.Row == 0 && !s.Circle
+                ? new Rotation(new Radian(-0.045f), Vector3.XAxis)
+                : new Rotation(new Radian(0f), Vector3.XAxis));
 
         if (animation != null)
         {
@@ -2115,7 +2152,7 @@ public sealed class QuietHome : NUIApplication
                 s.FocusRing.Opacity = ring;
         }
 
-        if (s.Label != null && !s.HeroAction && s.Page != 2)
+        if (s.Label != null && !s.BigInput && s.Page != 2)
         {
             ApplyTypography(s.Label, f ? "Semibold" : "Medium");
             s.Label.TextColor = f ? White : Fade(.60f);
@@ -2242,18 +2279,16 @@ public sealed class QuietHome : NUIApplication
     {
         if (slots.Count == 0)
             return;
+        area = 1;
         if (page == 0)
         {
-            area = 2;
-            int cta = slots.FindIndex(s => s.Row == -1 && s.Col == 0);
-            selected = cta >= 0 ? cta : DefaultSelection();
-            if (cta < 0) area = 1;
+            selected = lastInputIndex >= 0 && lastInputIndex < slots.Count && slots[lastInputIndex].Row == -1
+                ? lastInputIndex
+                : DefaultSelection();
         }
-        else
+        else if (selected < 0 || selected >= slots.Count)
         {
-            area = 1;
-            if (selected < 0 || selected >= slots.Count)
-                selected = 0;
+            selected = 0;
         }
         UpdateFocus();
     }
@@ -2281,9 +2316,13 @@ public sealed class QuietHome : NUIApplication
         {
             if (current.Row == 0)
             {
-                area = 2;
-                int cta = slots.FindIndex(s => s.Row == -1 && s.Col == 0);
-                if (cta >= 0) selected = cta;
+                int targetInput = lastInputIndex >= 0 && lastInputIndex < slots.Count && slots[lastInputIndex].Row == -1
+                    ? lastInputIndex
+                    : slots.FindIndex(s => s.Row == -1);
+                if (targetInput >= 0)
+                    selected = targetInput;
+                else
+                    area = 0;
                 UpdateFocus();
             }
             else if (current.Row == -1)
@@ -2296,11 +2335,14 @@ public sealed class QuietHome : NUIApplication
         {
             if (current.Row == -1)
             {
-                area = 1;
-                selected = lastRailIndex >= 0 && lastRailIndex < slots.Count && slots[lastRailIndex].Row == 0
+                int targetRail = lastRailIndex >= 0 && lastRailIndex < slots.Count && slots[lastRailIndex].Row == 0
                     ? lastRailIndex
-                    : DefaultSelection();
-                UpdateFocus();
+                    : slots.FindIndex(s => s.Row == 0);
+                if (targetRail >= 0)
+                {
+                    selected = targetRail;
+                    UpdateFocus();
+                }
             }
         }
     }
@@ -2365,8 +2407,6 @@ public sealed class QuietHome : NUIApplication
         if (selected < 0 || selected >= slots.Count)
             return;
         string a = slots[selected].Action;
-        if (a == "hero:primary" && lastRailIndex >= 0 && lastRailIndex < slots.Count)
-            a = slots[lastRailIndex].Action;
         notice.Text = "";
         if (a.StartsWith("hdmi:")) { SelectSource(int.Parse(a.Substring(5), CultureInfo.InvariantCulture)); return; }
         if (a == "quick:volume") { OpenSettings("quick_volume", 0, "volume"); return; }
@@ -2603,7 +2643,7 @@ public sealed class QuietHome : NUIApplication
                 "\nkey=" + lastKey +
                 "\nfont_loaded=" + fontLoaded +
                 "\noutfit_loaded=" + outfitLoaded +
-                "\nstyle=m3-expressive-prism-3.0" +
+                "\nstyle=m3-expressive-prism-3.1" +
                 "\nbuild_ms=" + buildMilliseconds +
                 "\nlibrary_page=" + libraryPage +
                 "\nlibrary_count=" + library.Count +
@@ -2623,7 +2663,7 @@ public sealed class QuietHome : NUIApplication
                 "\nsleeptimer=" + SettingValue("sleeptimer") +
                 "\ndata_error=" + StateValue(data?.LastError) +
                 "\nsources=" + StateValue(data == null ? "" : string.Join("|", data.Sources.Select(source => source.Action + ":" + source.Name + ":" + (source.Connected ? "connected" : "idle")))) +
-                "\nfavorites=" + StateValue(data == null ? "" : string.Join("|", data.FavoriteKeys.Take(12))) +
+                "\nfavorites=" + StateValue(data == null ? "" : string.Join("|", data.PinnedAppKeys.Take(12))) +
                 "\nweather=" + StateValue(data?.WeatherText) +
                 "\nweather_icon=" + StateValue(data?.WeatherIconKey) +
                 "\nambient=" + StateValue(ambientStatus) + "\n");

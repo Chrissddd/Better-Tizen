@@ -356,7 +356,7 @@ public sealed class NativeData
         if (isHdmi && id >= 0 && port > 0)
         {
             bool connected = ReadBool(element, "connectionState", "connected", "isConnected", "is_connected", "isconnected", "connect", "signal") ?? connection ?? false;
-            found.Add(new SourceItem { Id = id, Port = port, Name = string.IsNullOrWhiteSpace(name) ? "HDMI " + port : name.Trim(), Connected = connected, Description = "HDMI " + port + (connected ? " · Tilkoblet" : " · Hvilemodus") });
+            found.Add(new SourceItem { Id = id, Port = port, Name = string.IsNullOrWhiteSpace(name) ? "HDMI " + port : name.Trim(), Connected = connected, Description = "HDMI " + port + (connected ? " · Aktiv" : " · Dvale") });
         }
         foreach (var property in element.EnumerateObject())
         {

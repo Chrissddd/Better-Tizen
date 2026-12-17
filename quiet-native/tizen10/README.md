@@ -1,7 +1,7 @@
 # Quiet Home for Tizen 10
 
 The standalone .NET/NUI port installs as **`org.bettertizen.home`**, version
-**3.2.0** (Google Material 3 Expressive Glass). It keeps its resources and preferences inside its own application
+**3.3.0** (Google Material 3 Expressive Editorial). It keeps its resources and preferences inside its own application
 directories. It does not replace Bixby Promotion or write Samsung's main-operation
 default-app assignment.
 
@@ -103,24 +103,24 @@ startup setup. It also needs a valid local diagnostic callback configuration
 
 ## Design
 
-Version **3.2.0 (Google Material 3 Expressive Glass)** combines Google's Material 3 Expressive design system (`#D3E3FD` / `#A8C7FA` tonal surfaces, layered optical glass) with native Tizen 10 GPU animations, 3D glTF prism, Lottie weather and the living Snoopy backdrop:
+Version **3.3.0 (Google Material 3 Expressive Editorial)** combines Google's 2026 Material 3 Expressive editorial aesthetic with dynamic morphing frosted-glass slabs, oversized clock/weather typography, native GPU animations, 3D glTF prism, Lottie weather and the living Snoopy backdrop:
 
-![Quiet Home 3.2.0 Google Material 3 Expressive Glass preview](../../docs/screenshots/m3-home-snoopy.png)
+![Quiet Home 3.3.0 Google Material 3 Expressive Editorial preview](../../docs/screenshots/m3-home-snoopy.png)
 
-| Snoopy Stargazing backdrop | Quick Settings (Material Symbols & Glass) |
+| Snoopy Stargazing (PS5 focused morph) | Quick Settings (Smoked Glass) |
 | --- | --- |
-| ![Google Material 3 Glass Stargazing](../../docs/screenshots/m3-home-stargazing.png) | ![Material 3 Glass Quick Settings](../../docs/screenshots/m3-settings.png) |
+| ![Material 3 Editorial Stargazing](../../docs/screenshots/m3-home-stargazing.png) | ![Material 3 Smoked Glass Quick Settings](../../docs/screenshots/m3-settings.png) |
 
-> *1920 × 1080 UI previews rendered from the 3.2.0 Google Material 3 Expressive layout and bundled Google assets.*
+> *1920 × 1080 UI previews rendered from the 3.3.0 Google Material 3 Expressive Editorial layout and bundled Google assets.*
 
 - **Home (`Hjem`)**:
   - Full-screen `1920 × 1080` Snoopy living backdrop (OS-foreground-locked via `CanPlayAmbient()`) with a **cross-fading, gently breathing Material You Dynamic Color aurora** (`MaterialDynamicColor.cs`). Without Snoopy media, `Scene3DPrism.cs` renders a full-scale rotating 3D glTF 2.0 glass prism (`models/m3-prism.glb`) in `Tizen.NUI.Scene3D`.
-  - Floating frosted-glass top bar (`RenderEffect.CreateBackgroundBlurEffect` + optical specular sheen) with **Google Material Symbols Rounded icons** in every tab, a **spring-sliding `#D3E3FD` active pill**, live **`LottieAnimationView` Meteocons** animated weather pill (`lottie/weather-*.json`), and clock/date pill.
-  - **Stacked wide frosted-glass Inputs bars (`Innganger`)**: Sleek horizontal translucent glass bars (`900 × 160 px`) stacked cleanly for HDMI inputs (`Apple TV`, `PlayStation 5`, etc.) with optical light-shimmer sweeps, Google tonal `HDMI` & pulsing `● Tilkoblet` chips, spring-popping frosted emblem tile and `#D3E3FD` `Bytt hit` CTA pill — never duplicated below.
-  - **Floating frosted-glass Favorites dock (`Favoritter`)**: Translucent glass tray holding strictly user-pinned apps (`PinnedAppKeys`, managed via `Hold OK → Fest til favoritter / Fjern fra favoritter`) with native `AlphaFunctionSpringData` spring focus, light-shimmer sweeps, colored underglow, `#D3E3FD` outer focus ring and a trailing circular `Alle apper` button.
-- **Apps (`Apper`) & Settings (`Innstillinger`)**: Shared frosted-glass top bar, staggered page entrance cascade, 5 × 3 app grid with `#D3E3FD` `Favoritt` pills on pinned apps, and 4 × 2 translucent frosted-glass tiles using Material Symbols Rounded icons and thick `#A8C7FA` / `#D3E3FD` sliders.
+  - Frameless Editorial top bar: separated floating navigation pills (`Hjem`, `Apper`, `Innstillinger`) left, paired with oversized **`76 px` Outfit clock**, **`32 px` weather**, city/date and **`66 px` animated `LottieAnimationView` Meteocons** right.
+  - **Dynamic morphing HDMI slabs (`Innganger`)**: Reserved exclusively for HDMI inputs (`Apple TV`, `PlayStation 5`, etc.) — never duplicated below. Focused slabs expand smoothly (`AlphaFunctionSpringData`) into luminous **frosted liquid-white glass** (`920 × 184 px`) with dark logos and live signal status (`Aktiv` / `Dvale`), while inactive slabs compress into sleek **dark smoked frosted glass** (`920 × 132 px`, `BackgroundBlurEffect`).
+  - **Strict Favorites row (`Favoritter`)**: Floats cleanly in open space holding only user-pinned apps (`PinnedAppKeys`, managed via `Hold OK → Fest til favoritter / Fjern fra favoritter`) with native spring focus, crisp `#FFFFFF` outer focus ring and a trailing circular smoked-glass `Alle apper` button.
+- **Apps (`Apper`) & Settings (`Innstillinger`)**: Shared editorial top bar, staggered entrance cascade, 5 × 3 app grid with white `Favoritt` pills on pinned apps, and 4 × 2 dark smoked-glass tiles with Material Symbols Rounded icons and clean Material 3 sliders.
 
-Ambient clips start on a random clip, loop three times and rotate in a shuffled order. `NativeAmbient`, `LottieAnimationView`, `Scene3DPrism`, aurora breathing and connection pulses all pause immediately whenever Quiet Home loses foreground or focus.
+Ambient clips start on a random clip, loop three times and rotate in a shuffled order. `NativeAmbient`, `LottieAnimationView`, `Scene3DPrism`, aurora breathing and signal pulses all pause immediately whenever Quiet Home loses foreground or focus.
 
 ## Rendering and navigation
 
@@ -164,7 +164,7 @@ After reviewing the package and preparing your own Developer Mode connection,
 standard SDK deployment is:
 
 ```sh
-tizen install -s TV_IP:26101 -n org.bettertizen.home-3.2.0.tpk -- quiet-native/tizen10/.local/packages-out
+tizen install -s TV_IP:26101 -n org.bettertizen.home-3.3.0.tpk -- quiet-native/tizen10/.local/packages-out
 tizen run -s TV_IP:26101 -p org.bettertizen.home
 ```
 

@@ -56,21 +56,19 @@ public sealed class QuietHome : NUIApplication
 
     sealed class Slot
     {
-        public View Card, FocusRing, Underglow, Bar, Thumb, StatusDot, Cta, Emblem, Shimmer;
-        public ImageView CtaIcon;
-        public TextLabel Label, Value, CtaLabel;
+        public View Card, FocusRing, Underglow, Bar, Thumb, StatusDot, FocusedLayer, RestLayer, FocusedLogo;
+        public TextLabel Label, Value;
         public string Name, Action, Description;
         public RuntimeCard Entry;
         public MaterialPalette Palette;
         public bool Source, Connected, Circle, BigInput;
-        public float BaseTiltY;
-        public int Row, Col, X, Y, W, H, Page, LabelY;
+        public int Row, Col, X, Y, W, H, RestH, FocusedH, StackStartY, StackGap, Page, LabelY;
     }
 
     sealed class PageView
     {
         public int Key, Page, Version, Source;
-        public View Root, AuraHost, AuraA, AuraB, RailContainer, TabIndicator;
+        public View Root, AuraHost, AuraA, AuraB, RailContainer;
         public int AuraSlotIndex;
         public Scene3DPrism Prism3D;
         public LottieAnimationView WeatherLottie;
@@ -81,7 +79,7 @@ public sealed class QuietHome : NUIApplication
         public readonly List<View> Views = new List<View>();
         public readonly List<Slot> Slots = new List<Slot>();
         public TextLabel[] Tabs;
-        public TextLabel Clock, DateLine, WeatherTemp, WeatherCity, Notice, Detail, FooterRight;
+        public TextLabel Clock, DateLine, WeatherTemp, Notice, Detail, FooterRight;
         public int RailScrollX;
         public bool TabsFocused;
     }
@@ -111,7 +109,7 @@ public sealed class QuietHome : NUIApplication
     string libraryError = "";
     TextLabel clock, dateLine, notice, detail, footerRight;
     TextLabel[] tabs;
-    Animation focusAnimation, railAnimation, auraFadeAnimation, shimmerAnimation, tabSlideAnimation, entranceAnimation, dialogAnimation;
+    Animation focusAnimation, railAnimation, auraFadeAnimation, entranceAnimation, dialogAnimation;
     bool fontLoaded, outfitLoaded;
     int page, previousPage = -1, selected = -1, area = 1, lastSource, lastInputIndex = -1, lastRailIndex = -1;
     string editing = "";
@@ -125,41 +123,36 @@ public sealed class QuietHome : NUIApplication
     long lastKeyAt;
     static readonly int ProcessId = Environment.ProcessId;
 
-    // ---- Design tokens (Quiet Home 3.2 — Google Material 3 Expressive Glass) --
-    static readonly Color Bg = new Color(0.024f, 0.035f, 0.071f, 1f);
-    static readonly Color BgTop = new Color(0.063f, 0.090f, 0.169f, 1f);
-    static readonly Color GlassPill = new Color(0.078f, 0.110f, 0.188f, 0.44f);
-    static readonly Color GlassDock = new Color(0.071f, 0.098f, 0.173f, 0.38f);
-    static readonly Color GlassTile = new Color(0.078f, 0.110f, 0.188f, 0.48f);
-    static readonly Color GlassTileFocus = new Color(0.118f, 0.173f, 0.306f, 0.68f);
-    static readonly Color GlassTileEdit = new Color(0.145f, 0.216f, 0.384f, 0.78f);
-    static readonly Color GoogleBlueContainer = new Color(0.827f, 0.890f, 0.992f, 1f); // #D3E3FD
-    static readonly Color GoogleBlueTint = new Color(0.659f, 0.780f, 0.980f, 1f);      // #A8C7FA
-    static readonly Color GoogleOnContainer = new Color(0.016f, 0.118f, 0.286f, 1f);   // #041E49
-    static readonly Color GoogleSubTint = new Color(0.827f, 0.890f, 0.992f, 0.76f);
-    static readonly Color GoogleMutedTint = new Color(0.827f, 0.890f, 0.992f, 0.58f);
-    static readonly Color GoogleMintBg = new Color(0.769f, 0.933f, 0.816f, 0.18f);
-    static readonly Color GoogleMintText = new Color(0.769f, 0.933f, 0.816f, 1f);
-    static readonly Color GoogleMintDot = new Color(0.427f, 0.835f, 0.549f, 1f);
-    static readonly Color InkDark = new Color(0.016f, 0.118f, 0.286f, 1f);
+    // ---- Design tokens (Quiet Home 3.3 — Material 3 Expressive Editorial) ----
+    static readonly Color Bg = new Color(0.020f, 0.027f, 0.047f, 1f);
+    static readonly Color BgTop = new Color(0.047f, 0.067f, 0.122f, 1f);
+    static readonly Color SmokedGlass = new Color(0.047f, 0.067f, 0.118f, 0.48f);
+    static readonly Color SmokedTab = new Color(1f, 1f, 1f, 0.07f);
+    static readonly Color LiquidWhite = new Color(0.965f, 0.973f, 1.0f, 0.91f);
+    static readonly Color GlassTile = new Color(0.047f, 0.067f, 0.118f, 0.52f);
+    static readonly Color GlassTileFocus = new Color(0.082f, 0.114f, 0.196f, 0.72f);
+    static readonly Color GlassTileEdit = new Color(0.110f, 0.165f, 0.298f, 0.82f);
+    static readonly Color InkDark = new Color(0.031f, 0.051f, 0.106f, 1f);         // #080D1B
+    static readonly Color InkMuted = new Color(0.031f, 0.051f, 0.106f, 0.56f);
+    static readonly Color ActionCobalt = new Color(0.114f, 0.306f, 0.847f, 1f);    // #1D4ED8
+    static readonly Color ActiveGreenLight = new Color(0.086f, 0.639f, 0.290f, 1f); // #16A34A on white
+    static readonly Color ConnectedGreen = new Color(0.290f, 0.871f, 0.502f, 1f);   // #4ADE80 on dark
+    static readonly Color EditAccent = new Color(0.376f, 0.647f, 0.980f, 1f);       // #60A5FA
     static readonly Color White = new Color(1f, 1f, 1f, 1f);
     static readonly Color Clear = new Color(0f, 0f, 0f, 0f);
-    static readonly Color ConnectedGreen = new Color(0.427f, 0.835f, 0.549f, 1f);
-    static readonly Color EditAccent = new Color(0.659f, 0.780f, 0.980f, 1f);
     static readonly Color Alert = new Color(0.988f, 0.647f, 0.647f, 1f);
     static Color Fade(float alpha) => new Color(1f, 1f, 1f, alpha);
 
-    // Home Prism Glass Stage geometry (1920x1080, 84px margin)
+    // Home Material 3 Expressive Editorial geometry (1920x1080, 84px margin)
     const int Margin = 84;
-    const int InputHeaderY = 144, InputBarW = 900;
-    const int RailHeaderY = 636, DockTopY = 682, DockH = 216, DockRadius = 46, DockPadX = 28, DockPadTop = 24;
-    const int RailCardW = 232, RailCardH = 136, RailGap = 22, RailRadius = 30;
-    const int CircleSize = 136;
+    const int InputHeaderY = 168, InputBarW = 920;
+    const int RailHeaderY = 724, RailY = 764, RailCardW = 244, RailCardH = 140, RailGap = 22, RailRadius = 28;
+    const int CircleSize = 140;
     const int GridCardW = 320, GridCardH = 180, GridPitchX = 352, GridTop = 224, GridPitchY = 250, GridRadius = 26;
-    const int TileW = 408, TileH = 296, TilePitchX = 440, TilePitchY = 328, TileTop = 230, TileRadius = 36, BarWidth = 352;
-    static readonly int[] NavTabWidths = { 134, 142, 200 };
+    const int TileW = 408, TileH = 296, TilePitchX = 440, TilePitchY = 328, TileTop = 230, TileRadius = 34, BarWidth = 352;
+    static readonly int[] NavTabWidths = { 108, 114, 160 };
 
-    const int FocusSpringMs = 360, RailScrollMs = 260, AuraFadeMs = 420, ShimmerMs = 540, TabSlideMs = 280, EntranceMs = 260, RepeatGuardMs = 50, StateCoalesceMs = 300;
+    const int FocusSpringMs = 360, RailScrollMs = 260, AuraFadeMs = 420, EntranceMs = 240, RepeatGuardMs = 50, StateCoalesceMs = 300;
     static readonly string[] ShortDays = { "Søn", "Man", "Tir", "Ons", "Tor", "Fre", "Lør" };
     static readonly string[] ShortMonths = { "jan", "feb", "mar", "apr", "mai", "jun", "jul", "aug", "sep", "okt", "nov", "des" };
 
@@ -559,7 +552,10 @@ public sealed class QuietHome : NUIApplication
     {
         var now = DateTime.Now;
         SetText(clock, now.ToString("HH:mm", CultureInfo.InvariantCulture));
-        SetText(dateLine, ShortDateText(now));
+        bool hasWeather = !string.IsNullOrWhiteSpace(data?.WeatherText);
+        SetText(dateLine, hasWeather && !string.IsNullOrWhiteSpace(data?.WeatherCity)
+            ? data.WeatherCity + " · " + ShortDateText(now)
+            : ShortDateText(now));
         if (shown != null)
             UpdateWeatherPill(shown);
         if (page == 0)
@@ -576,7 +572,6 @@ public sealed class QuietHome : NUIApplication
             return;
         string cleanWeather = data.WeatherText.Replace("° · ", "° ");
         SetText(view.WeatherTemp, cleanWeather);
-        SetText(view.WeatherCity, data.WeatherCity);
         string key = string.IsNullOrWhiteSpace(data.WeatherIconKey) ? "cloudy" : data.WeatherIconKey;
         if (view.WeatherLottie != null && view.WeatherLottieKey != key)
         {
@@ -744,10 +739,7 @@ public sealed class QuietHome : NUIApplication
         UpdateFocus(false);
         UpdateHeader();
         if (resumed && fromPage >= 0 && fromPage != page)
-        {
-            AnimateTabSlide(shown, fromPage, page);
             PlayEntranceCascade(shown);
-        }
         previousPage = page;
         buildMilliseconds = stopwatch.ElapsedMilliseconds;
         SyncVisualAnimations(true);
@@ -876,7 +868,7 @@ public sealed class QuietHome : NUIApplication
         };
     }
 
-    View CardView(int x, int y, int w, int h, int radius, Color color, View parent = null, bool glass = false, float blurRadius = 34f)
+    View CardView(int x, int y, int w, int h, int radius, Color color, View parent = null, bool glass = false, float blurRadius = 42f)
     {
         var card = new View
         {
@@ -886,10 +878,10 @@ public sealed class QuietHome : NUIApplication
             PositionUsesPivotPoint = true,
             BackgroundColor = color,
             CornerRadius = new Vector4(radius, radius, radius, radius),
-            BorderlineWidth = 1.5f,
-            BorderlineColor = Fade(.22f),
+            BorderlineWidth = 1f,
+            BorderlineColor = Fade(.12f),
             BorderlineOffset = -1,
-            BoxShadow = new Shadow(34, new Color(0, 0, 0, .48f), new Vector2(0, 14), new Vector2(0, 0))
+            BoxShadow = new Shadow(34, new Color(0, 0, 0, .44f), new Vector2(0, 14), new Vector2(0, 0))
         };
         if (glass)
             MaterialExpressive.TryApplyGlassBlur(card, blurRadius);
@@ -900,45 +892,7 @@ public sealed class QuietHome : NUIApplication
         return card;
     }
 
-    // Layered optical glass specular reflection + clipped light-shimmer sweep view.
-    View AddOpticalGlassSheen(View card, int w, int h, int radius, bool withShimmer = false)
-    {
-        var clip = new View
-        {
-            Size2D = new Size2D(w, h),
-            CornerRadius = new Vector4(radius, radius, radius, radius),
-            ClippingMode = ClippingModeType.ClipChildren
-        };
-        clip.Add(new View
-        {
-            Size2D = new Size2D(w, h),
-            CornerRadius = new Vector4(radius, radius, radius, radius),
-            Background = LinearGradientMap(
-                false,
-                new[] { 0f, .36f, .64f, 1f },
-                new[] { new Color(1, 1, 1, .21f), new Color(1, 1, 1, .05f), Clear, new Color(1, 1, 1, .07f) })
-        });
-        View shimmer = null;
-        if (withShimmer)
-        {
-            int sw = Math.Max(140, w / 4);
-            shimmer = new View
-            {
-                Position2D = new Position2D(-sw - 40, 0),
-                Size2D = new Size2D(sw, h),
-                Opacity = 0,
-                Background = LinearGradientMap(
-                    true,
-                    new[] { 0f, .48f, 1f },
-                    new[] { Clear, new Color(0.88f, 0.94f, 1f, .24f), Clear })
-            };
-            clip.Add(shimmer);
-        }
-        card.Add(clip);
-        return shimmer;
-    }
-
-    View AddRing(View card, int w, int h, float radius, int offset = 8, float width = 3.5f)
+    View AddRing(View card, int w, int h, float radius, int offset = 8, float width = 3f)
     {
         float r = radius + offset;
         var ring = new View
@@ -948,7 +902,7 @@ public sealed class QuietHome : NUIApplication
             BackgroundColor = Clear,
             CornerRadius = new Vector4(r, r, r, r),
             BorderlineWidth = width,
-            BorderlineColor = GoogleBlueContainer,
+            BorderlineColor = White,
             BorderlineOffset = -1,
             Opacity = 0
         };
@@ -1009,104 +963,70 @@ public sealed class QuietHome : NUIApplication
         return result;
     }
 
-    static int NavTabX(int index)
-    {
-        int x = 7;
-        for (int i = 0; i < index; i++)
-            x += NavTabWidths[i] + 6;
-        return x;
-    }
-
-    // ---- Shared Google Material 3 Expressive Floating Glass Top Bar ----------
+    // ---- Shared Google 2026 Editorial Header (Separated Pills + Large Weather & Clock) --
     void BuildTopExpressiveChrome()
     {
         var view = building;
-        // Left: Floating frosted-glass Material 3 navigation capsule with icons + sliding active pill
-        int navTotalW = NavTabWidths.Sum() + 12 + 14;
-        var navCapsule = Panel(Margin, 44, navTotalW, 68, GlassPill, 34);
-        navCapsule.BorderlineWidth = 1.5f;
-        navCapsule.BorderlineColor = Fade(.24f);
-        navCapsule.BorderlineOffset = -1;
-        navCapsule.BoxShadow = new Shadow(30, new Color(0, 0, 0, .42f), new Vector2(0, 12), new Vector2(0, 0));
-        MaterialExpressive.TryApplyGlassBlur(navCapsule, 36f);
-        AddOpticalGlassSheen(navCapsule, navTotalW, 68, 34);
-
-        var indicator = new View
-        {
-            Position2D = new Position2D(NavTabX(page), 7),
-            Size2D = new Size2D(NavTabWidths[page], 54),
-            BackgroundColor = GoogleBlueContainer,
-            CornerRadius = new Vector4(27, 27, 27, 27),
-            BoxShadow = new Shadow(16, new Color(0.659f, 0.780f, 0.980f, 0.34f), new Vector2(0, 4), new Vector2(0, 0))
-        };
-        navCapsule.Add(indicator);
-        view.TabIndicator = indicator;
-
+        // Left: Separated floating Material 3 Expressive pills (no bulky outer capsule)
         string[] nav = { "Hjem", "Apper", "Innstillinger" };
-        string[] navIcons = { "home", "apps", "tune" };
-        int[] iconOffsets = { 24, 24, 20 };
         var pageTabs = new TextLabel[3];
+        int cursor = Margin;
         for (int i = 0; i < 3; i++)
         {
             bool active = i == page;
-            int tx = NavTabX(i);
-            var ic = MaterialIcon(navIcons[i], tx + iconOffsets[i], 23, 22, active ? GoogleOnContainer : Fade(.80f));
-            navCapsule.Add(ic);
-            var tab = Label(nav[i], tx + iconOffsets[i] + 28, 7, NavTabWidths[i] - iconOffsets[i] - 32, 54, 20, active ? GoogleOnContainer : Fade(.80f), "Semibold");
-            navCapsule.Add(tab);
+            var tab = Text(nav[i], cursor, 48, NavTabWidths[i], 52, 20, active ? InkDark : Fade(.80f), active ? "Semibold" : "Medium");
+            tab.HorizontalAlignment = HorizontalAlignment.Center;
+            tab.CornerRadius = new Vector4(26, 26, 26, 26);
+            tab.BackgroundColor = active ? White : SmokedTab;
+            if (!active)
+            {
+                tab.BorderlineWidth = 1f;
+                tab.BorderlineColor = Fade(.12f);
+                tab.BorderlineOffset = -1;
+                MaterialExpressive.TryApplyGlassBlur(tab, 32f);
+            }
             pageTabs[i] = tab;
+            cursor += NavTabWidths[i] + 10;
         }
         view.Tabs = pageTabs;
 
-        // Right-1: Ultra-Glassy Animated Meteocons Lottie Weather Pill
-        int clkW = 272, clkX = 1920 - Margin - clkW;
-        int wPillW = 256, wPillX = clkX - 16 - wPillW;
-        var wPill = Panel(wPillX, 44, wPillW, 68, GlassPill, 34);
-        wPill.BorderlineWidth = 1.5f;
-        wPill.BorderlineColor = Fade(.24f);
-        wPill.BorderlineOffset = -1;
-        wPill.BoxShadow = new Shadow(30, new Color(0, 0, 0, .42f), new Vector2(0, 12), new Vector2(0, 0));
-        MaterialExpressive.TryApplyGlassBlur(wPill, 36f);
-        AddOpticalGlassSheen(wPill, wPillW, 68, 34);
-        view.WeatherPill = wPill;
+        // Right: Oversized Editorial Weather + Animated Meteocons Lottie + Giant 76px Clock
+        var now = DateTime.Now;
+        int clkW = 240, clkX = 1920 - Margin - clkW;
+        view.Clock = Text(now.ToString("HH:mm", CultureInfo.InvariantCulture), clkX, 26, clkW, 92, 76, White, "Display");
+        view.Clock.HorizontalAlignment = HorizontalAlignment.End;
+
+        // Hairline vertical divider between Weather+Date and Giant Clock
+        int divX = clkX - 24;
+        Add(new View { Position2D = new Position2D(divX, 44), Size2D = new Size2D(1, 60), BackgroundColor = Fade(.18f) });
+
+        // Weather block (big 64px animated Lottie + 32px weather text; hides cleanly when no weather)
+        int weatherBlockW = 360, weatherBlockX = divX - 28 - weatherBlockW;
+        var weatherHost = Add(new View { Position2D = new Position2D(weatherBlockX, 32), Size2D = new Size2D(weatherBlockW, 76) });
+        view.WeatherPill = weatherHost;
 
         try
         {
             var lottie = new LottieAnimationView
             {
-                Position2D = new Position2D(14, 12),
-                Size2D = new Size2D(44, 44),
+                Position2D = new Position2D(0, 6),
+                Size2D = new Size2D(66, 66),
                 LoopCount = -1
             };
-            wPill.Add(lottie);
+            weatherHost.Add(lottie);
             view.WeatherLottie = lottie;
         }
         catch { }
 
-        view.WeatherTemp = Label("", 68, 11, wPillW - 84, 26, 20, White, "Semibold");
-        view.WeatherCity = Label("Oslo", 68, 37, wPillW - 84, 20, 15, GoogleSubTint, "Medium");
-        wPill.Add(view.WeatherTemp);
-        wPill.Add(view.WeatherCity);
+        view.WeatherTemp = Label("", 78, 2, weatherBlockW - 78, 42, 32, White, "Semibold");
+        weatherHost.Add(view.WeatherTemp);
 
-        // Right-2: Ultra-Glassy Pixel Expressive Clock & Date Pill
-        var clkPill = Panel(clkX, 44, clkW, 68, GlassPill, 34);
-        clkPill.BorderlineWidth = 1.5f;
-        clkPill.BorderlineColor = Fade(.24f);
-        clkPill.BorderlineOffset = -1;
-        clkPill.BoxShadow = new Shadow(30, new Color(0, 0, 0, .42f), new Vector2(0, 12), new Vector2(0, 0));
-        MaterialExpressive.TryApplyGlassBlur(clkPill, 36f);
-        AddOpticalGlassSheen(clkPill, clkW, 68, 34);
-
-        var now = DateTime.Now;
-        view.DateLine = Label(ShortDateText(now), 24, 0, 124, 68, 18, GoogleSubTint, "Medium");
-        view.Clock = Label(now.ToString("HH:mm", CultureInfo.InvariantCulture), 144, 0, 108, 68, 32, White, "Display");
-        view.Clock.HorizontalAlignment = HorizontalAlignment.End;
-        clkPill.Add(view.DateLine);
-        clkPill.Add(view.Clock);
+        // City + Date line directly beneath big weather text (always visible)
+        view.DateLine = Text(ShortDateText(now), weatherBlockX + 78, 78, weatherBlockW - 78, 30, 21, Fade(.68f), "Medium");
 
         // Footer notice / hints
         view.Notice = Text("", Margin, 982, 1752, 28, 19, Alert, "Semibold");
-        view.Detail = Text("", Margin, 1020, 1080, 32, 18, GoogleMutedTint, "Medium");
+        view.Detail = Text("", Margin, 1020, 1080, 32, 17, Fade(.46f), "Medium");
         string hint = page == 0
             ? "OK åpner · Hold OK for favoritter · Tilbake: " + SourceName("hdmi:" + lastSource)
             : page == 2
@@ -1116,24 +1036,25 @@ public sealed class QuietHome : NUIApplication
                     : libraryPage + 1 < AppLibrary.PageCount(library.Count)
                         ? "Ned for flere apper · Tilbake til Hjem"
                         : "Opp for forrige side · Tilbake til Hjem";
-        view.FooterRight = Text(hint, 1920 - Margin - 660, 1020, 660, 32, 18, GoogleMutedTint, "Medium");
+        view.FooterRight = Text(hint, 1920 - Margin - 660, 1020, 660, 32, 17, Fade(.46f), "Medium");
         view.FooterRight.HorizontalAlignment = HorizontalAlignment.End;
     }
 
-    // ---- Home (3.2 — Google Material 3 Expressive Glass Bars + Floating Dock) -
-    // Stacked horizontal translucent glass bars hold ONLY HDMI inputs.
-    // Bottom floating frosted-glass dock holds ONLY user-pinned favorite apps + All Apps.
+    // ---- Home (3.3 — Google Material 3 Expressive Editorial + Morphing Slabs) --
+    // Upper morphing slabs hold ONLY HDMI inputs: focused slab expands into liquid-white
+    // frosted glass while inactive slabs stay sleek dark smoked glass.
+    // Bottom floating row holds ONLY user-pinned favorite apps + All Apps (no dock box).
     void BuildHome()
     {
         var view = building;
-        // 1. Deep midnight canvas + full-screen Snoopy living backdrop (OS-foreground-locked).
+        // 1. Deep OLED midnight canvas + full-screen Snoopy living backdrop (OS-foreground-locked).
         Add(new View { Size2D = new Size2D(1920, 1080), Background = LinearGradientMap(false, new[] { 0f, 1f }, new[] { BgTop, Bg }) });
         var wallpaper = Add(new View { Size2D = new Size2D(1920, 1080) });
         ambient.Attach(wallpaper);
         ambientHost = view;
 
         // 2. Dual Cross-Fading Material You Dynamic Aurora + gentle breathing pulse.
-        var auraHost = Add(new View { Size2D = new Size2D(1920, 1080), Opacity = 0.92f });
+        var auraHost = Add(new View { Size2D = new Size2D(1920, 1080), Opacity = 0.90f });
         view.AuraHost = auraHost;
         view.AuraA = new View { Size2D = new Size2D(1920, 1080), Opacity = 1f };
         view.AuraB = new View { Size2D = new Size2D(1920, 1080), Opacity = 0f };
@@ -1142,84 +1063,66 @@ public sealed class QuietHome : NUIApplication
         view.AuraBreathAnim = CreateAuraBreathAnimation(auraHost);
 
         // 3. Hardware 3D glTF 2.0 PBR Glass Prism (full-scale sculpture without Snoopy;
-        //    refined floating 3D crystal accent at top-right beneath the clock with Snoopy).
+        //    refined floating 3D crystal accent below the clock when Snoopy is active).
         string glbPath = Root + "models/m3-prism.glb";
         if (!ambient.HasMedia)
         {
-            view.Prism3D = new Scene3DPrism(glbPath, 1040, 120, 740, 560);
+            view.Prism3D = new Scene3DPrism(glbPath, 1040, 140, 740, 560);
             if (view.Prism3D.View != null)
                 building.Root.Add(view.Prism3D.View);
         }
         else
         {
-            view.Prism3D = new Scene3DPrism(glbPath, 1920 - Margin - 144, 134, 144, 144);
+            view.Prism3D = new Scene3DPrism(glbPath, 1920 - Margin - 136, 140, 136, 136);
             if (view.Prism3D.View != null)
                 building.Root.Add(view.Prism3D.View);
         }
 
-        // 4. Lighter optical scrims so Snoopy glows richly through the frosted glass layers!
-        Scrim(0, 0, 1920, 180, false, new[] { 0f, 1f }, new[] { .46f, 0f });
-        Scrim(0, 0, 1080, 1080, true, new[] { 0f, .54f, 1f }, new[] { .52f, .18f, 0f });
-        Scrim(0, 580, 1920, 500, false, new[] { 0f, .44f, 1f }, new[] { 0f, .58f, .92f });
+        // 4. Clean directional scrims: deep left contrast, crisp vivid Snoopy on right.
+        Scrim(0, 0, 1920, 180, false, new[] { 0f, 1f }, new[] { .52f, 0f });
+        Scrim(0, 0, 1080, 1080, true, new[] { 0f, .56f, 1f }, new[] { .68f, .24f, 0f });
+        Scrim(0, 580, 1920, 500, false, new[] { 0f, .44f, 1f }, new[] { 0f, .70f, .96f });
 
-        // 5. Upper-Left Stage: Stacked Wide Frosted-Glass HDMI Input Bars (Row = -1)
-        Text("Innganger", Margin + 10, InputHeaderY, 420, 32, 21, new Color(0.827f, 0.890f, 0.992f, 0.88f), "Semibold");
+        // 5. Upper-Left Stage: Dynamic Morphing Material 3 Editorial Input Slabs (Row = -1)
+        Text("Innganger", Margin + 2, InputHeaderY, 420, 28, 18, Fade(.54f), "Semibold");
         var inputs = BuildHomeInputItems();
         if (inputs.Count == 0)
         {
-            var emptyBar = CardView(Margin, 196, 620, 152, 42, GlassPill, glass: true, blurRadius: 38f);
-            AddOpticalGlassSheen(emptyBar, 620, 152, 42);
-            emptyBar.Add(MaterialIcon("settings_input_hdmi", 32, 54, 42, GoogleBlueContainer));
-            emptyBar.Add(Label("Ingen HDMI-innganger funnet", 96, 38, 490, 38, 28, White, "Semibold"));
-            emptyBar.Add(Label("Koble til en enhet eller sjekk Innstillinger.", 96, 80, 490, 30, 18, GoogleSubTint, "Medium"));
+            var emptyBar = CardView(Margin, 210, 620, 144, 36, SmokedGlass, glass: true, blurRadius: 42f);
+            emptyBar.Add(MaterialIcon("settings_input_hdmi", 36, 52, 40, Fade(.78f)));
+            emptyBar.Add(Label("Ingen HDMI-innganger funnet", 96, 36, 490, 38, 28, White, "Semibold"));
+            emptyBar.Add(Label("Koble til en enhet eller åpne Innstillinger.", 96, 78, 490, 28, 18, Fade(.58f), "Medium"));
         }
         else
         {
             int count = Math.Min(inputs.Count, 4);
-            int barH = count == 1 ? 192 : count == 2 ? 160 : count == 3 ? 128 : 98;
-            int startY = count == 1 ? 236 : count == 2 ? 196 : count == 3 ? 186 : 182;
-            int gap = count == 1 ? 0 : count == 2 ? 30 : count == 3 ? 22 : 16;
-            int radius = count == 1 ? 48 : count == 2 ? 44 : count == 3 ? 38 : 32;
+            int startY = count == 1 ? 232 : count == 2 ? 210 : count == 3 ? 196 : 186;
+            int gap = count == 1 ? 0 : count == 2 ? 22 : count == 3 ? 18 : 14;
+            int focusedH = count == 1 ? 196 : count == 2 ? 184 : count == 3 ? 172 : 156;
+            int restH = count == 1 ? 152 : count == 2 ? 132 : count == 3 ? 114 : 96;
+            int radius = count == 1 ? 42 : count == 2 ? 40 : count == 3 ? 36 : 32;
+            int cursorY = startY;
             for (int i = 0; i < count; i++)
-                BuildInputGlassBar(inputs[i], i, Margin, startY + i * (barH + gap), InputBarW, barH, radius, count);
+            {
+                BuildMorphingInputSlab(inputs[i], i, Margin, cursorY, InputBarW, restH, focusedH, startY, gap, radius, count);
+                cursorY += restH + gap;
+            }
             if (view.StatusPulses.Count > 0)
                 view.PulseAnim = CreateStatusPulseAnimation(view.StatusPulses);
         }
 
-        // 6. Bottom Floating Frosted-Glass Google Dock: Strictly Pinned Favorites + All Apps (Row = 0)
-        Text("Favoritter", Margin + 10, RailHeaderY, 420, 32, 21, new Color(0.827f, 0.890f, 0.992f, 0.88f), "Semibold");
+        // 6. Bottom Floating Favorites Row (Row = 0, ZERO dock box — pure open negative space!)
+        Text("Favoritter", Margin + 2, RailHeaderY, 420, 28, 18, Fade(.54f), "Semibold");
 
-        int viewportTop = DockTopY - 26;
-        var railViewport = Add(new View { Position2D = new Position2D(0, viewportTop), Size2D = new Size2D(1920, DockH + 74) });
-        var railContainer = new View { Position2D = new Position2D(0, 0), Size2D = new Size2D(5200, DockH + 74) };
+        var railViewport = Add(new View { Position2D = new Position2D(0, RailY - 30), Size2D = new Size2D(1920, 260) });
+        var railContainer = new View { Position2D = new Position2D(0, 0), Size2D = new Size2D(5200, 260) };
         railViewport.Add(railContainer);
         view.RailContainer = railContainer;
 
         var items = BuildHomeFavoriteItems();
         int pinnedCount = items.Count(item => !item.AllApps);
-        int contentWidth = pinnedCount * (RailCardW + RailGap) + CircleSize;
-        if (pinnedCount == 0)
-            contentWidth = CircleSize + 680;
-        int dockW = DockPadX * 2 + contentWidth;
-
-        // Floating frosted-glass Google Material 3 Dock shelf cradling favorites + All Apps
-        var dockShelf = new View
-        {
-            Position2D = new Position2D(Margin, 26),
-            Size2D = new Size2D(dockW, DockH),
-            BackgroundColor = GlassDock,
-            CornerRadius = new Vector4(DockRadius, DockRadius, DockRadius, DockRadius),
-            BorderlineWidth = 1.5f,
-            BorderlineColor = Fade(.24f),
-            BorderlineOffset = -1,
-            BoxShadow = new Shadow(38, new Color(0, 0, 0, .46f), new Vector2(0, 16), new Vector2(0, 0))
-        };
-        MaterialExpressive.TryApplyGlassBlur(dockShelf, 36f);
-        AddOpticalGlassSheen(dockShelf, dockW, DockH, DockRadius);
-        railContainer.Add(dockShelf);
-
-        int cursorX = Margin + DockPadX;
-        int localY = 26 + DockPadTop;
+        int cursorX = Margin;
+        int localY = 30;
         for (int i = 0; i < items.Count; i++)
         {
             var entry = items[i];
@@ -1231,23 +1134,22 @@ public sealed class QuietHome : NUIApplication
 
             var underglow = new View
             {
-                Position2D = new Position2D(cursorX + 16, localY + h - 18),
-                Size2D = new Size2D(w - 32, 26),
+                Position2D = new Position2D(cursorX + 18, localY + h - 18),
+                Size2D = new Size2D(w - 36, 26),
                 BackgroundColor = palette.FocusGlow,
                 CornerRadius = new Vector4(13, 13, 13, 13),
                 Opacity = 0
             };
             railContainer.Add(underglow);
 
-            Color bg = isCircle ? new Color(0.827f, 0.890f, 0.992f, 0.14f) : entry.App != null ? HexColor(entry.App.Background) : GlassTile;
-            var card = CardView(cursorX, localY, w, h, r, bg, railContainer, glass: isCircle, blurRadius: 28f);
-            if (isCircle)
-                card.BorderlineColor = new Color(0.827f, 0.890f, 0.992f, 0.34f);
+            Color bg = isCircle ? SmokedGlass : entry.App != null ? HexColor(entry.App.Background) : GlassTile;
+            var card = CardView(cursorX, localY, w, h, r, bg, railContainer, glass: isCircle, blurRadius: 40f);
+            card.BorderlineColor = isCircle ? Fade(.14f) : Fade(.10f);
 
             if (isCircle)
             {
-                card.Add(MaterialIcon("apps", w / 2 - 17, 34, 34, GoogleBlueContainer));
-                var cntLbl = Label(entry.Name, 8, 78, w - 16, 26, 16, GoogleBlueContainer, "Semibold");
+                card.Add(MaterialIcon("apps", w / 2 - 16, 36, 32, Fade(.92f)));
+                var cntLbl = Label(entry.Name, 8, 80, w - 16, 24, 15, Fade(.82f), "Semibold");
                 cntLbl.HorizontalAlignment = HorizontalAlignment.Center;
                 card.Add(cntLbl);
             }
@@ -1262,10 +1164,9 @@ public sealed class QuietHome : NUIApplication
                 card.Add(fallback);
             }
 
-            var shimmer = AddOpticalGlassSheen(card, w, h, r, withShimmer: true);
-            var ring = AddRing(card, w, h, r, 8, 3.5f);
-            int labelY = localY + h + 14;
-            var lbl = Label(isCircle ? "Alle apper" : entry.Name, cursorX - 8, labelY, w + 16, 26, 18, isCircle ? GoogleSubTint : Fade(.78f), "Medium");
+            var ring = AddRing(card, w, h, r, 8, 3f);
+            int labelY = localY + h + 16;
+            var lbl = Label(isCircle ? "Alle apper" : entry.Name, cursorX - 8, labelY, w + 16, 26, 17, Fade(.62f), "Medium");
             lbl.HorizontalAlignment = HorizontalAlignment.Center;
             railContainer.Add(lbl);
 
@@ -1274,7 +1175,6 @@ public sealed class QuietHome : NUIApplication
                 Card = card,
                 FocusRing = ring,
                 Underglow = underglow,
-                Shimmer = shimmer,
                 Label = lbl,
                 Entry = entry,
                 Palette = palette,
@@ -1296,210 +1196,204 @@ public sealed class QuietHome : NUIApplication
 
         if (pinnedCount == 0)
         {
-            int hintX = cursorX + 18;
-            railContainer.Add(Label("Ingen favoritter valgt ennå", hintX, localY + 34, 620, 34, 22, White, "Semibold"));
-            railContainer.Add(Label("Åpne Alle apper og hold OK på en app for å feste den her.", hintX, localY + 72, 640, 28, 17, GoogleSubTint, "Medium"));
+            int hintX = cursorX + 20;
+            railContainer.Add(Label("Ingen favoritter valgt ennå", hintX, localY + 34, 640, 34, 22, White, "Semibold"));
+            railContainer.Add(Label("Åpne Alle apper og hold OK på en app for å feste den her.", hintX, localY + 72, 680, 28, 17, Fade(.58f), "Medium"));
         }
     }
 
-    void BuildInputGlassBar(RuntimeCard entry, int col, int x, int y, int w, int h, int radius, int count)
+    void BuildMorphingInputSlab(RuntimeCard entry, int col, int x, int y, int w, int restH, int focusedH, int stackStartY, int stackGap, int radius, int count)
     {
         var palette = MaterialExpressive.FromBrand(entry.Action, entry.Name, entry.App?.Background);
-        float baseTiltY = 0.042f;
 
-        // Ambient colored underglow behind glass bar (smoothly fades in on focus)
-        var underglow = Add(new View
-        {
-            Position2D = new Position2D(x + 36, y + h - 26),
-            Size2D = new Size2D(w - 72, 34),
-            BackgroundColor = palette.FocusGlow,
-            CornerRadius = new Vector4(17, 17, 17, 17),
-            Opacity = 0
-        });
+        // Outer container card that smoothly morphs height, position, border & shadow on focus
+        var card = CardView(x, y, w, restH, radius, SmokedGlass, glass: true, blurRadius: 44f);
+        card.ClippingMode = ClippingModeType.ClipChildren;
+        card.BorderlineWidth = 1f;
+        card.BorderlineColor = Fade(.12f);
+        card.BoxShadow = new Shadow(42, new Color(0, 0, 0, .42f), new Vector2(0, 18), new Vector2(0, 0));
 
-        var card = CardView(x, y, w, h, radius, palette.GlassSurface, glass: true, blurRadius: 38f);
-        card.BorderlineWidth = 1.5f;
-        card.BorderlineColor = Fade(.24f);
-        card.BoxShadow = new Shadow(46, new Color(0, 0, 0, .52f), new Vector2(-6, 18), new Vector2(0, 0));
-        try { card.Orientation = new Rotation(new Radian(baseTiltY), Vector3.YAxis); } catch { }
-
-        // Horizontal brand glass refraction wash inside bar
-        card.Add(new View
-        {
-            Size2D = new Size2D(w, h),
-            CornerRadius = new Vector4(radius, radius, radius, radius),
-            Background = LinearGradientMap(
-                true,
-                new[] { 0f, .50f, 1f },
-                new[] { palette.GlassRefract, new Color(1, 1, 1, .04f), Clear })
-        });
-        var shimmer = AddOpticalGlassSheen(card, w, h, radius, withShimmer: true);
-
-        // Left: Frosted brand emblem squircle tile (pops subtly with spring on focus!)
-        int embH = Math.Min(112, h - 26);
-        int embW = count >= 4 ? 94 : 128;
-        int embR = count >= 4 ? 22 : 28;
-        int embX = 22, embY = (h - embH) / 2;
-        bool isPs5 = entry.App != null && entry.App.Asset == "brands/playstation5.svg";
-        var emblem = new View
-        {
-            Position = new Position(embX + embW / 2f, embY + embH / 2f, 0),
-            Size2D = new Size2D(embW, embH),
-            PivotPoint = new Position(.5f, .5f, .5f),
-            PositionUsesPivotPoint = true,
-            BackgroundColor = isPs5 ? new Color(0.161f, 0.251f, 0.722f, 0.86f) : new Color(0.071f, 0.086f, 0.133f, 0.68f),
-            CornerRadius = new Vector4(embR, embR, embR, embR),
-            BorderlineWidth = 1.5f,
-            BorderlineColor = Fade(.26f),
-            BorderlineOffset = -1,
-            BoxShadow = new Shadow(22, new Color(0, 0, 0, .36f), new Vector2(0, 8), new Vector2(0, 0))
-        };
-        AddOpticalGlassSheen(emblem, embW, embH, embR);
-        AddBarBrandArtwork(emblem, entry, embW, embH);
-        card.Add(emblem);
-
-        // Middle: Google Material 3 Tonal Chips (HDMI X + Connected Pulse) + Bold Title + Subtitle
-        int metaX = embX + embW + 24;
         string lowerName = (entry.Name ?? "").ToLowerInvariant();
         string iconName = lowerName.Contains("playstation") || lowerName.Contains("ps5") || lowerName.Contains("switch") || lowerName.Contains("xbox")
             ? "sports_esports"
             : "settings_input_hdmi";
+        string signalLabel = entry.Connected ? "HDMI " + entry.Port + " · Aktiv" : "HDMI " + entry.Port + " · Dvale";
 
-        int chipY = count >= 4 ? 14 : count == 3 ? 16 : 24;
-        int chipH = count >= 4 ? 26 : 30;
-        var hdmiChip = new View
+        // ---- Layer 1: Rest (Unfocused) Dark Smoked Frosted Glass Layout ------
+        var restLayer = new View
         {
-            Position2D = new Position2D(metaX, chipY),
-            Size2D = new Size2D(94, chipH),
-            BackgroundColor = new Color(0.827f, 0.890f, 0.992f, 0.18f),
-            CornerRadius = new Vector4(chipH / 2, chipH / 2, chipH / 2, chipH / 2),
-            BorderlineWidth = 1,
-            BorderlineColor = new Color(0.827f, 0.890f, 0.992f, 0.28f),
-            BorderlineOffset = -1
+            ParentOrigin = ParentOrigin.Center,
+            PivotPoint = PivotPoint.Center,
+            PositionUsesPivotPoint = true,
+            Size2D = new Size2D(w, restH),
+            Opacity = 1f
         };
-        hdmiChip.Add(MaterialIcon(iconName, 10, (chipH - 16) / 2, 16, GoogleBlueContainer));
-        hdmiChip.Add(Label("HDMI " + entry.Port, 31, 0, 58, chipH, 15, GoogleBlueContainer, "Semibold"));
-        card.Add(hdmiChip);
+        int scallopSz = count >= 4 ? 36 : 44;
+        var scallop = new ImageView
+        {
+            ResourceUrl = Root + "icons/m3-scallop.svg",
+            Position2D = new Position2D(44, (restH - scallopSz) / 2),
+            Size2D = new Size2D(scallopSz, scallopSz),
+            DesiredWidth = scallopSz * 2,
+            DesiredHeight = scallopSz * 2,
+            Color = palette.Primary,
+            FittingMode = FittingModeType.ShrinkToFit
+        };
+        restLayer.Add(scallop);
+        int innerIcon = count >= 4 ? 17 : 20;
+        scallop.Add(MaterialIcon(iconName, (scallopSz - innerIcon) / 2, (scallopSz - innerIcon) / 2, innerIcon, InkDark));
 
-        int statusW = entry.Connected ? 104 : 118;
-        var statusChip = new View
-        {
-            Position2D = new Position2D(metaX + 104, chipY),
-            Size2D = new Size2D(statusW, chipH),
-            BackgroundColor = entry.Connected ? GoogleMintBg : new Color(1, 1, 1, .10f),
-            CornerRadius = new Vector4(chipH / 2, chipH / 2, chipH / 2, chipH / 2),
-            BorderlineWidth = 1,
-            BorderlineColor = Fade(.14f),
-            BorderlineOffset = -1
-        };
+        int restTextX = 44 + scallopSz + 24;
+        int restTitleY = count >= 4 ? 18 : count == 3 ? 22 : 28;
+        float restTitleSize = count >= 4 ? 26f : count == 3 ? 30f : 34f;
+        restLayer.Add(Label(entry.Name, restTextX, restTitleY, 460, (int)restTitleSize + 8, restTitleSize, Fade(.90f), "Display"));
+
+        int restSubY = restTitleY + (int)restTitleSize + 10;
         if (entry.Connected)
         {
             var pulse = new View
             {
-                Position = new Position(16, chipH / 2f, 0),
+                Position = new Position(restTextX + 4, restSubY + 11, 0),
                 Size2D = new Size2D(16, 16),
-                PivotPoint = new Position(.5f, .5f, .5f),
+                PivotPoint = PivotPoint.Center,
                 PositionUsesPivotPoint = true,
-                BackgroundColor = new Color(0.427f, 0.835f, 0.549f, 0.55f),
+                BackgroundColor = new Color(0.290f, 0.871f, 0.502f, 0.55f),
                 CornerRadius = new Vector4(8, 8, 8, 8)
             };
-            statusChip.Add(pulse);
+            restLayer.Add(pulse);
             building.StatusPulses.Add(pulse);
         }
-        statusChip.Add(new View
+        restLayer.Add(new View
         {
-            Position2D = new Position2D(12, (chipH - 8) / 2),
+            Position2D = new Position2D(restTextX, restSubY + 7),
             Size2D = new Size2D(8, 8),
-            BackgroundColor = entry.Connected ? GoogleMintDot : Fade(.36f),
+            BackgroundColor = entry.Connected ? ConnectedGreen : Fade(.30f),
             CornerRadius = new Vector4(4, 4, 4, 4)
         });
-        statusChip.Add(Label(entry.Connected ? "Tilkoblet" : "Hvilemodus", 26, 0, statusW - 32, chipH, 15, entry.Connected ? GoogleMintText : Fade(.62f), "Semibold"));
-        card.Add(statusChip);
+        restLayer.Add(Label(signalLabel, restTextX + 18, restSubY, 320, 22, 16, Fade(.54f), "Medium"));
+        AddEditorialBrandLogo(restLayer, entry, w - 44, restH, dark: false, compact: true);
+        card.Add(restLayer);
 
-        float titleSize = count >= 4 ? 28f : count == 3 ? 34f : 40f;
-        int titleY = count >= 4 ? 48 : count == 3 ? 52 : 62;
-        card.Add(Label(entry.Name, metaX, titleY, 440, (int)titleSize + 10, titleSize, White, "Display"));
-        if (count <= 3)
+        // ---- Layer 2: Focused High-Contrast Frosted Liquid-White Layout ------
+        var focusedLayer = new View
         {
-            int subY = count == 3 ? 92 : 112;
-            card.Add(Label(entry.Connected ? "Tilkoblet og klar" : "Hvilemodus · Slå på enheten", metaX, subY, 440, 26, 17, Fade(.74f), "Medium"));
-        }
-
-        // Right: Google Material 3 Expressive Stadium Action Pill (pops with spring on focus!)
-        int ctaW = 192, ctaH = count >= 4 ? 46 : 56;
-        int ctaX = w - 28 - ctaW, ctaY = (h - ctaH) / 2;
-        var ctaPill = new View
-        {
-            Position = new Position(ctaX + ctaW / 2f, ctaY + ctaH / 2f, 0),
-            Size2D = new Size2D(ctaW, ctaH),
-            PivotPoint = new Position(.5f, .5f, .5f),
+            ParentOrigin = ParentOrigin.Center,
+            PivotPoint = PivotPoint.Center,
             PositionUsesPivotPoint = true,
-            BackgroundColor = new Color(1, 1, 1, .12f),
-            CornerRadius = new Vector4(ctaH / 2, ctaH / 2, ctaH / 2, ctaH / 2),
-            BorderlineWidth = 1,
-            BorderlineColor = Fade(.24f),
-            BorderlineOffset = -1
+            Size2D = new Size2D(w, focusedH),
+            BackgroundColor = LiquidWhite,
+            CornerRadius = new Vector4(radius, radius, radius, radius),
+            Opacity = 0f
         };
-        var ctaIcon = MaterialIcon("play_arrow", 36, (ctaH - 22) / 2, 22, White);
-        var ctaLabel = Label("Bytt hit", 64, 0, ctaW - 76, ctaH, 19, White, "Semibold");
-        ctaPill.Add(ctaIcon);
-        ctaPill.Add(ctaLabel);
-        card.Add(ctaPill);
+        int fTopY = count >= 4 ? 20 : 28;
+        if (entry.Connected)
+        {
+            var pulseLight = new View
+            {
+                Position = new Position(48.5f, fTopY + 11, 0),
+                Size2D = new Size2D(18, 18),
+                PivotPoint = PivotPoint.Center,
+                PositionUsesPivotPoint = true,
+                BackgroundColor = new Color(0.086f, 0.639f, 0.290f, 0.45f),
+                CornerRadius = new Vector4(9, 9, 9, 9)
+            };
+            focusedLayer.Add(pulseLight);
+            building.StatusPulses.Add(pulseLight);
+        }
+        focusedLayer.Add(new View
+        {
+            Position2D = new Position2D(44, fTopY + 6),
+            Size2D = new Size2D(9, 9),
+            BackgroundColor = entry.Connected ? ActiveGreenLight : new Color(0.031f, 0.051f, 0.106f, 0.28f),
+            CornerRadius = new Vector4(5, 5, 5, 5)
+        });
+        focusedLayer.Add(Label(signalLabel, 63, fTopY, 380, 22, 17, InkMuted, "Semibold"));
 
-        var ring = AddRing(card, w, h, radius, 8, 3.5f);
+        float fTitleSize = count >= 4 ? 42f : count == 3 ? 46f : 52f;
+        int fTitleY = fTopY + 28;
+        focusedLayer.Add(Label(entry.Name, 44, fTitleY, 540, (int)fTitleSize + 10, fTitleSize, InkDark, "Display"));
+
+        int fHintY = focusedH - (count >= 4 ? 40 : 48);
+        focusedLayer.Add(Label("Trykk OK for å velge", 44, fHintY, 420, 26, 17, ActionCobalt, "Semibold"));
+
+        var focusedLogo = AddEditorialBrandLogo(focusedLayer, entry, w - 44, focusedH, dark: true, compact: false);
+        card.Add(focusedLayer);
+
         building.Slots.Add(new Slot
         {
             Card = card,
-            FocusRing = ring,
-            Underglow = underglow,
-            Emblem = emblem,
-            Shimmer = shimmer,
-            Cta = ctaPill,
-            CtaIcon = ctaIcon,
-            CtaLabel = ctaLabel,
+            FocusedLayer = focusedLayer,
+            RestLayer = restLayer,
+            FocusedLogo = focusedLogo,
             Entry = entry,
             Palette = palette,
             Name = entry.Name,
             Action = entry.Action,
-            Description = entry.Description,
+            Description = signalLabel,
             Source = true,
             Connected = entry.Connected,
             BigInput = true,
-            BaseTiltY = baseTiltY,
             Row = -1,
             Col = col,
             X = x,
             Y = y,
             W = w,
-            H = h,
+            H = restH,
+            RestH = restH,
+            FocusedH = focusedH,
+            StackStartY = stackStartY,
+            StackGap = stackGap,
             Page = 0
         });
     }
 
-    void AddBarBrandArtwork(View emblem, RuntimeCard entry, int w, int h)
+    View AddEditorialBrandLogo(View parent, RuntimeCard entry, int rightEdge, int containerH, bool dark, bool compact)
     {
+        Color tint = dark ? InkDark : White;
         var app = entry.App;
         if (app != null && app.Asset == "brands/playstation5.svg")
         {
-            int ps = h >= 96 ? 36 : 26;
-            int wordW = h >= 96 ? 92 : 68;
-            int wordH = h >= 96 ? 21 : 16;
-            int gap = h >= 96 ? 6 : 4;
-            int totalH = ps + gap + wordH;
-            int top = Math.Max(4, (h - totalH) / 2);
-            AddBrandImage(emblem, "brands/playstation.svg", (w - ps) / 2, top, ps, ps);
-            AddBrandImage(emblem, "brands/playstation5.svg", (w - wordW) / 2, top + ps + gap, wordW, wordH);
+            int ps = compact ? 34 : 44;
+            int wordW = compact ? 116 : 150;
+            int wordH = compact ? 26 : 34;
+            int gap = compact ? 14 : 16;
+            int totalW = ps + gap + wordW;
+            int boxH = Math.Max(ps, wordH);
+            var host = new View
+            {
+                Position = new Position(rightEdge - totalW / 2f, containerH / 2f, 0),
+                Size2D = new Size2D(totalW, boxH),
+                PivotPoint = PivotPoint.Center,
+                PositionUsesPivotPoint = true
+            };
+            host.Add(new ImageView { ResourceUrl = Root + "brands/playstation.svg", Position2D = new Position2D(0, (boxH - ps) / 2), Size2D = new Size2D(ps, ps), DesiredWidth = ps * 2, DesiredHeight = ps * 2, Color = tint, FittingMode = FittingModeType.ShrinkToFit, SamplingMode = SamplingModeType.BoxThenLanczos });
+            host.Add(new ImageView { ResourceUrl = Root + "brands/playstation5.svg", Position2D = new Position2D(ps + gap, (boxH - wordH) / 2), Size2D = new Size2D(wordW, wordH), DesiredWidth = wordW * 2, DesiredHeight = wordH * 2, Color = tint, FittingMode = FittingModeType.ShrinkToFit, SamplingMode = SamplingModeType.BoxThenLanczos });
+            parent.Add(host);
+            return host;
         }
-        else if (app != null && app.Asset == "brands/appletv.svg")
+        if (app != null && app.Asset == "brands/appletv.svg")
         {
-            int side = Math.Min(h - 14, w - 18);
-            AddBrandImage(emblem, "brands/appletv.svg", (w - side) / 2, (h - side) / 2, side, side);
+            int side = compact ? 92 : 118;
+            var logo = new ImageView
+            {
+                ResourceUrl = Root + "brands/appletv.svg",
+                Position = new Position(rightEdge - side / 2f, containerH / 2f, 0),
+                Size2D = new Size2D(side, side),
+                PivotPoint = PivotPoint.Center,
+                PositionUsesPivotPoint = true,
+                DesiredWidth = side * 2,
+                DesiredHeight = side * 2,
+                Color = tint,
+                FittingMode = FittingModeType.ShrinkToFit,
+                SamplingMode = SamplingModeType.BoxThenLanczos
+            };
+            parent.Add(logo);
+            return logo;
         }
-        else
-        {
-            int sz = Math.Min(42, h - 24);
-            emblem.Add(MaterialIcon("settings_input_hdmi", (w - sz) / 2, (h - sz) / 2, sz, GoogleBlueContainer));
-        }
+        int sz = compact ? 36 : 46;
+        var generic = MaterialIcon("settings_input_hdmi", rightEdge - sz, (containerH - sz) / 2, sz, dark ? InkDark : Fade(.72f));
+        parent.Add(generic);
+        return generic;
     }
 
     List<RuntimeCard> BuildHomeInputItems()
@@ -1646,53 +1540,8 @@ public sealed class QuietHome : NUIApplication
         DisposeAnim(ref focusAnimation);
         DisposeAnim(ref railAnimation);
         DisposeAnim(ref auraFadeAnimation);
-        DisposeAnim(ref shimmerAnimation);
-        DisposeAnim(ref tabSlideAnimation);
         DisposeAnim(ref entranceAnimation);
         DisposeAnim(ref dialogAnimation);
-    }
-
-    void TriggerShimmer(Slot target)
-    {
-        if (target?.Shimmer == null || !resumed)
-            return;
-        DisposeAnim(ref shimmerAnimation);
-        try
-        {
-            int sw = target.Shimmer.Size2D.Width;
-            target.Shimmer.Position2D = new Position2D(-sw - 30, 0);
-            target.Shimmer.Opacity = 0.95f;
-            shimmerAnimation = new Animation(ShimmerMs)
-            {
-                EndAction = Animation.EndActions.StopFinal,
-                DefaultAlphaFunction = MaterialExpressive.EmphasizedDecelerate()
-            };
-            shimmerAnimation.AnimateTo(target.Shimmer, "Position", new Position(target.W + 40, 0, 0));
-            shimmerAnimation.AnimateTo(target.Shimmer, "Opacity", 0f);
-            shimmerAnimation.Play();
-        }
-        catch { }
-    }
-
-    void AnimateTabSlide(PageView view, int fromPage, int toPage)
-    {
-        if (view?.TabIndicator == null || fromPage < 0 || fromPage > 2 || toPage < 0 || toPage > 2)
-            return;
-        DisposeAnim(ref tabSlideAnimation);
-        try
-        {
-            view.TabIndicator.Position2D = new Position2D(NavTabX(fromPage), 7);
-            view.TabIndicator.Size2D = new Size2D(NavTabWidths[fromPage], 54);
-            tabSlideAnimation = new Animation(TabSlideMs)
-            {
-                EndAction = Animation.EndActions.StopFinal,
-                DefaultAlphaFunction = MaterialExpressive.ExpressiveSpring()
-            };
-            tabSlideAnimation.AnimateTo(view.TabIndicator, "Position", new Position(NavTabX(toPage), 7, 0));
-            tabSlideAnimation.AnimateTo(view.TabIndicator, "Size", new Vector3(NavTabWidths[toPage], 54, 0));
-            tabSlideAnimation.Play();
-        }
-        catch { }
     }
 
     void PlayEntranceCascade(PageView view)
@@ -1703,7 +1552,7 @@ public sealed class QuietHome : NUIApplication
         try
         {
             int totalSlots = Math.Min(view.Slots.Count, 12);
-            entranceAnimation = new Animation(EntranceMs + totalSlots * 22)
+            entranceAnimation = new Animation(EntranceMs + totalSlots * 20)
             {
                 EndAction = Animation.EndActions.StopFinal,
                 DefaultAlphaFunction = MaterialExpressive.EmphasizedDecelerate()
@@ -1711,12 +1560,12 @@ public sealed class QuietHome : NUIApplication
             for (int i = 0; i < totalSlots; i++)
             {
                 var s = view.Slots[i];
-                if (ReferenceEquals(s, focused))
+                if (ReferenceEquals(s, focused) || s.BigInput)
                     continue;
                 var restPos = new Position(s.X + s.W / 2f, s.Y + s.H / 2f, 0);
-                var startPos = new Position(s.X + s.W / 2f, s.Y + s.H / 2f + 16, 0);
+                var startPos = new Position(s.X + s.W / 2f, s.Y + s.H / 2f + 14, 0);
                 s.Card.Position = startPos;
-                entranceAnimation.AnimateTo(s.Card, "Position", restPos, i * 20, EntranceMs + i * 20);
+                entranceAnimation.AnimateTo(s.Card, "Position", restPos, i * 18, EntranceMs + i * 18);
             }
             entranceAnimation.Play();
         }
@@ -1756,8 +1605,8 @@ public sealed class QuietHome : NUIApplication
             int x = 96 + (i % AppLibrary.Columns) * GridPitchX;
             int y = GridTop + (i / AppLibrary.Columns) * GridPitchY;
             var card = CardView(x, y, GridCardW, GridCardH, GridRadius, HexColor(app.Background));
+            card.BorderlineColor = Fade(.10f);
             AddAppArtwork(card, app, GridCardW, GridCardH, GridRadius);
-            var shimmer = AddOpticalGlassSheen(card, GridCardW, GridCardH, GridRadius, withShimmer: true);
             bool isPinned = data.PinnedAppKeys.Contains("app:" + app.Id);
             if (isPinned)
             {
@@ -1765,22 +1614,21 @@ public sealed class QuietHome : NUIApplication
                 {
                     Position2D = new Position2D(GridCardW - 96, 14),
                     Size2D = new Size2D(82, 26),
-                    BackgroundColor = GoogleBlueContainer,
+                    BackgroundColor = White,
                     CornerRadius = new Vector4(13, 13, 13, 13)
                 };
-                var badgeLbl = Label("Favoritt", 0, 0, 82, 26, 13, GoogleOnContainer, "Semibold");
+                var badgeLbl = Label("Favoritt", 0, 0, 82, 26, 13, InkDark, "Semibold");
                 badgeLbl.HorizontalAlignment = HorizontalAlignment.Center;
                 badge.Add(badgeLbl);
                 card.Add(badge);
             }
             var ring = AddRing(card, GridCardW, GridCardH, GridRadius);
             int labelY = y + GridCardH + 18;
-            var label = Text(app.Name, x, labelY, GridCardW, 34, 22, Fade(.72f), "Medium");
+            var label = Text(app.Name, x, labelY, GridCardW, 34, 22, Fade(.68f), "Medium");
             building.Slots.Add(new Slot
             {
                 Card = card,
                 FocusRing = ring,
-                Shimmer = shimmer,
                 Label = label,
                 Name = app.Name,
                 Action = "app:" + app.Id,
@@ -1816,9 +1664,8 @@ public sealed class QuietHome : NUIApplication
     void SettingsTile(string name, string action, string description, int column, int row, bool bar, bool dot, string icon)
     {
         int x = 96 + column * TilePitchX, y = TileTop + row * TilePitchY;
-        var card = CardView(x, y, TileW, TileH, TileRadius, GlassTile, glass: true, blurRadius: 36f);
-        var shimmer = AddOpticalGlassSheen(card, TileW, TileH, TileRadius, withShimmer: true);
-        card.Add(Label(name, 28, 28, TileW - 96, 34, 23, new Color(0.827f, 0.890f, 0.992f, 0.84f), "Semibold"));
+        var card = CardView(x, y, TileW, TileH, TileRadius, GlassTile, glass: true, blurRadius: 42f);
+        card.Add(Label(name, 28, 28, TileW - 96, 34, 23, Fade(.68f), "Semibold"));
         View statusDot = null;
         if (dot)
         {
@@ -1827,27 +1674,25 @@ public sealed class QuietHome : NUIApplication
         }
         else if (!string.IsNullOrEmpty(icon))
         {
-            card.Add(MaterialIcon(icon, TileW - 56, 28, 28, GoogleSubTint));
+            card.Add(MaterialIcon(icon, TileW - 56, 28, 28, Fade(.58f)));
         }
         var value = Label("", 28, 114, TileW - 56, 68, 54, White, "Display");
         card.Add(value);
         View fill = null, thumb = null;
         if (bar)
         {
-            // Material 3 Expressive thick rounded track + vertical pill thumb handle
-            card.Add(new View { Position2D = new Position2D(28, TileH - 76), Size2D = new Size2D(BarWidth, 14), BackgroundColor = new Color(0.827f, 0.890f, 0.992f, 0.16f), CornerRadius = new Vector4(7, 7, 7, 7) });
-            fill = new View { Position2D = new Position2D(28, TileH - 76), Size2D = new Size2D(0, 14), BackgroundColor = GoogleBlueContainer, CornerRadius = new Vector4(7, 7, 7, 7), Opacity = 0 };
+            card.Add(new View { Position2D = new Position2D(28, TileH - 76), Size2D = new Size2D(BarWidth, 12), BackgroundColor = Fade(.14f), CornerRadius = new Vector4(6, 6, 6, 6) });
+            fill = new View { Position2D = new Position2D(28, TileH - 76), Size2D = new Size2D(0, 12), BackgroundColor = White, CornerRadius = new Vector4(6, 6, 6, 6), Opacity = 0 };
             card.Add(fill);
-            thumb = new View { Position2D = new Position2D(28, TileH - 82), Size2D = new Size2D(8, 26), BackgroundColor = White, CornerRadius = new Vector4(4, 4, 4, 4), Opacity = 0 };
+            thumb = new View { Position2D = new Position2D(28, TileH - 82), Size2D = new Size2D(8, 24), BackgroundColor = White, CornerRadius = new Vector4(4, 4, 4, 4), Opacity = 0 };
             card.Add(thumb);
         }
-        card.Add(Label(description, 28, TileH - 46, TileW - 56, 28, 18, GoogleMutedTint, "Medium"));
+        card.Add(Label(description, 28, TileH - 46, TileW - 56, 28, 18, Fade(.48f), "Medium"));
         var ring = AddRing(card, TileW, TileH, TileRadius);
         building.Slots.Add(new Slot
         {
             Card = card,
             FocusRing = ring,
-            Shimmer = shimmer,
             Value = value,
             Bar = fill,
             Thumb = thumb,
@@ -1871,13 +1716,13 @@ public sealed class QuietHome : NUIApplication
             return;
         fraction = double.IsFinite(fraction) ? Math.Clamp(fraction, 0, 1) : 0;
         int w = (int)Math.Round(BarWidth * fraction);
-        bar.Size2D = new Size2D(w, 14);
-        bar.BackgroundColor = activeEdit ? GoogleBlueTint : GoogleBlueContainer;
+        bar.Size2D = new Size2D(w, 12);
+        bar.BackgroundColor = activeEdit ? EditAccent : White;
         bar.Opacity = fraction > 0 ? 1 : 0;
         if (thumb != null)
         {
             thumb.Position2D = new Position2D(28 + Math.Clamp(w - 4, 0, BarWidth - 8), TileH - 82);
-            thumb.BackgroundColor = White;
+            thumb.BackgroundColor = activeEdit ? EditAccent : White;
             thumb.Opacity = 1;
         }
     }
@@ -1958,7 +1803,7 @@ public sealed class QuietHome : NUIApplication
                 Connected = source.Connected,
                 Port = source.Port,
                 App = brand,
-                Description = "HDMI " + source.Port + " · " + (source.Connected ? "Tilkoblet" : "Hvilemodus")
+                Description = "HDMI " + source.Port + " · " + (source.Connected ? "Aktiv" : "Dvale")
             };
         }
         if (action.StartsWith("app:"))
@@ -2060,18 +1905,17 @@ public sealed class QuietHome : NUIApplication
             Size2D = new Size2D(600, h),
             PivotPoint = new Position(.5f, .5f, .5f),
             PositionUsesPivotPoint = true,
-            BackgroundColor = new Color(0.086f, 0.122f, 0.212f, 0.72f),
-            CornerRadius = new Vector4(42, 42, 42, 42),
-            BorderlineWidth = 1.5f,
-            BorderlineColor = Fade(.28f),
+            BackgroundColor = new Color(0.055f, 0.075f, 0.130f, 0.88f),
+            CornerRadius = new Vector4(38, 38, 38, 38),
+            BorderlineWidth = 1f,
+            BorderlineColor = Fade(.16f),
             BorderlineOffset = -1,
             BoxShadow = new Shadow(56, new Color(0, 0, 0, .74f), new Vector2(0, 24), new Vector2(0, 0))
         };
-        MaterialExpressive.TryApplyGlassBlur(dialog, 36f);
-        AddOpticalGlassSheen(dialog, 600, h, 42);
+        MaterialExpressive.TryApplyGlassBlur(dialog, 42f);
         AddOptionView(dialog);
         dialog.Add(Label(optionName, 36, 32, 528, 44, 32, White, "Display"));
-        dialog.Add(Label("Velg handling med fjernkontrollen", 36, 78, 528, 30, 19, GoogleSubTint, "Medium"));
+        dialog.Add(Label("Velg handling med fjernkontrollen", 36, 78, 528, 30, 19, Fade(.56f), "Medium"));
         for (int i = 0; i < labels.Count; i++)
         {
             bool active = i == optionIndex;
@@ -2079,10 +1923,10 @@ public sealed class QuietHome : NUIApplication
             {
                 Position2D = new Position2D(36, 128 + i * 76),
                 Size2D = new Size2D(528, 62),
-                BackgroundColor = active ? GoogleBlueContainer : Fade(.10f),
+                BackgroundColor = active ? White : Fade(.09f),
                 CornerRadius = new Vector4(31, 31, 31, 31)
             };
-            var lbl = Label(labels[i], 28, 0, 472, 62, 23, active ? GoogleOnContainer : White, "Semibold");
+            var lbl = Label(labels[i], 28, 0, 472, 62, 23, active ? InkDark : White, "Semibold");
             item.Add(lbl);
             dialog.Add(item);
         }
@@ -2315,7 +2159,9 @@ public sealed class QuietHome : NUIApplication
         StopFocusAnimation();
         Slot next = area != 0 && selected >= 0 && selected < slots.Count ? slots[selected] : null;
         SetTabsFocused(shown, area == 0);
-        if (!ReferenceEquals(next, focused))
+        bool slotChanged = !ReferenceEquals(next, focused);
+        bool needsSlabLayout = page == 0 && (slotChanged || !animate);
+        if (slotChanged || needsSlabLayout)
         {
             if (animate)
             {
@@ -2325,15 +2171,15 @@ public sealed class QuietHome : NUIApplication
                     DefaultAlphaFunction = MaterialExpressive.ExpressiveSpring()
                 };
             }
-            if (focused != null)
+            if (focused != null && !focused.BigInput)
                 ApplySlotStyle(focused, false, focusAnimation);
-            if (next != null)
+            if (next != null && !next.BigInput)
             {
                 ApplySlotStyle(next, true, focusAnimation);
                 next.Card.RaiseToTop();
-                if (animate)
-                    TriggerShimmer(next);
             }
+            if (page == 0)
+                LayoutInputSlabs(next != null && next.BigInput ? next : null, focusAnimation);
             focused = next;
             focusAnimation?.Play();
         }
@@ -2376,9 +2222,9 @@ public sealed class QuietHome : NUIApplication
     {
         if (shown?.RailContainer == null || target == null)
             return;
-        int rightEdge = target.X + target.W + DockPadX + Margin;
+        int rightEdge = target.X + target.W + Margin;
         int desired = shown.RailScrollX;
-        int minScroll = target.Col == 0 ? 0 : target.X - Margin - DockPadX;
+        int minScroll = target.Col == 0 ? 0 : target.X - Margin;
         int maxScroll = rightEdge - 1920;
         if (desired < maxScroll)
             desired = maxScroll;
@@ -2409,53 +2255,81 @@ public sealed class QuietHome : NUIApplication
         if (view?.Tabs == null || view.TabsFocused == value)
             return;
         view.TabsFocused = value;
-        if (view.TabIndicator != null)
+        var tab = view.Tabs[view.Page];
+        tab.BorderlineWidth = value ? 3f : 0f;
+        tab.BorderlineColor = EditAccent;
+    }
+
+    // Morphs stacked Input Slabs: focused slab smoothly expands into high-contrast frosted
+    // liquid-white glass while inactive slabs compress smoothly into dark smoked glass.
+    void LayoutInputSlabs(Slot focusedInput, Animation animation)
+    {
+        var inputSlots = slots.Where(s => s.BigInput).OrderBy(s => s.Col).ToList();
+        if (inputSlots.Count == 0)
+            return;
+        int cursorY = inputSlots[0].StackStartY;
+        int gap = inputSlots[0].StackGap;
+        foreach (var s in inputSlots)
         {
-            view.TabIndicator.BackgroundColor = value ? White : GoogleBlueContainer;
-            view.TabIndicator.BorderlineWidth = value ? 2 : 0;
-            view.TabIndicator.BorderlineColor = GoogleBlueTint;
+            bool f = ReferenceEquals(s, focusedInput);
+            int targetH = f ? s.FocusedH : s.RestH;
+            var targetSize = new Vector3(s.W, targetH, 0);
+            var targetPos = new Position(s.X + s.W / 2f, cursorY + targetH / 2f, 0);
+            float focusOpacity = f ? 1f : 0f;
+            float restOpacity = f ? 0f : 1f;
+            var logoScale = f ? new Vector3(1f, 1f, 1f) : new Vector3(0.92f, 0.92f, 1f);
+
+            s.Card.BorderlineColor = f ? White : Fade(.12f);
+            s.Card.BoxShadow = f
+                ? new Shadow(60, new Color(0, 0, 0, .58f), new Vector2(0, 26), new Vector2(0, 0))
+                : new Shadow(40, new Color(0, 0, 0, .38f), new Vector2(0, 16), new Vector2(0, 0));
+            if (f)
+                s.Card.RaiseToTop();
+
+            if (animation != null)
+            {
+                animation.AnimateTo(s.Card, "Size", targetSize);
+                animation.AnimateTo(s.Card, "Position", targetPos);
+                if (s.FocusedLayer != null)
+                    animation.AnimateTo(s.FocusedLayer, "Opacity", focusOpacity);
+                if (s.RestLayer != null)
+                    animation.AnimateTo(s.RestLayer, "Opacity", restOpacity);
+                if (s.FocusedLogo != null)
+                    animation.AnimateTo(s.FocusedLogo, "Scale", logoScale);
+            }
+            else
+            {
+                s.Card.Size = new Size(s.W, targetH, 0);
+                s.Card.Position = targetPos;
+                if (s.FocusedLayer != null)
+                    s.FocusedLayer.Opacity = focusOpacity;
+                if (s.RestLayer != null)
+                    s.RestLayer.Opacity = restOpacity;
+                if (s.FocusedLogo != null)
+                    s.FocusedLogo.Scale = logoScale;
+            }
+            cursorY += targetH + gap;
         }
     }
 
     void ApplySlotStyle(Slot s, bool f, Animation animation)
     {
-        float scale = f ? (s.BigInput ? 1.032f : s.Circle ? 1.08f : s.Page == 2 ? 1.04f : s.Page == 1 ? 1.06f : 1.095f) : 1f;
-        int lift = f ? (s.BigInput ? 4 : s.Page == 0 ? 12 : 4) : 0;
+        if (s.BigInput)
+            return;
+        float scale = f ? (s.Circle ? 1.08f : s.Page == 2 ? 1.04f : s.Page == 1 ? 1.06f : 1.085f) : 1f;
+        int lift = f ? (s.Page == 0 ? 10 : 4) : 0;
         var size = new Vector3(scale, scale, 1);
         var position = new Position(s.X + s.W / 2f, s.Y + s.H / 2f - lift, 0);
         float ring = f ? 1f : 0f;
-        float glowOpacity = f ? (s.BigInput ? 0.58f : 0.70f) : 0f;
+        float glowOpacity = f ? 0.62f : 0f;
 
-        if (s.BigInput)
-        {
-            if (s.Palette != null)
-                s.Card.BackgroundColor = f ? s.Palette.GlassSurfaceFocused : s.Palette.GlassSurface;
-            s.Card.BorderlineColor = f ? new Color(0.827f, 0.890f, 0.992f, 0.56f) : Fade(.24f);
-            if (s.Cta != null)
-            {
-                s.Cta.BackgroundColor = f ? GoogleBlueContainer : new Color(1, 1, 1, .12f);
-                s.Cta.BorderlineWidth = f ? 0 : 1;
-                if (s.CtaIcon != null)
-                    s.CtaIcon.Color = f ? GoogleOnContainer : White;
-                if (s.CtaLabel != null)
-                    s.CtaLabel.TextColor = f ? GoogleOnContainer : White;
-            }
-        }
         s.Card.BoxShadow = f
-            ? new Shadow(54, new Color(0, 0, 0, .70f), new Vector2(s.BigInput ? -8 : 0, 22), new Vector2(0, 0))
-            : new Shadow(s.BigInput ? 44 : 30, new Color(0, 0, 0, s.BigInput ? .50f : .44f), new Vector2(s.BigInput ? -6 : 0, s.BigInput ? 18 : 12), new Vector2(0, 0));
+            ? new Shadow(50, new Color(0, 0, 0, .72f), new Vector2(0, 20), new Vector2(0, 0))
+            : new Shadow(30, new Color(0, 0, 0, .44f), new Vector2(0, 12), new Vector2(0, 0));
 
-        // Material 3 Expressive 3D spatial tilt:
-        // Stacked glass Input Bars subtly turn toward the viewer when focused;
-        // Bottom favorite dock cards tilt smoothly along X-axis on focus.
-        Rotation tilt = s.BigInput
-            ? new Rotation(new Radian(f ? 0.014f : s.BaseTiltY), Vector3.YAxis)
-            : (f && s.Page == 0 && s.Row == 0 && !s.Circle
-                ? new Rotation(new Radian(-0.05f), Vector3.XAxis)
-                : new Rotation(new Radian(0f), Vector3.XAxis));
-
-        var embScale = f ? new Vector3(1.06f, 1.06f, 1f) : new Vector3(1f, 1f, 1f);
-        var ctaScale = f ? new Vector3(1.05f, 1.05f, 1f) : new Vector3(1f, 1f, 1f);
+        Rotation tilt = f && s.Page == 0 && s.Row == 0 && !s.Circle
+            ? new Rotation(new Radian(-0.045f), Vector3.XAxis)
+            : new Rotation(new Radian(0f), Vector3.XAxis);
 
         if (animation != null)
         {
@@ -2466,10 +2340,6 @@ public sealed class QuietHome : NUIApplication
                 animation.AnimateTo(s.FocusRing, "Opacity", ring);
             if (s.Underglow != null)
                 animation.AnimateTo(s.Underglow, "Opacity", glowOpacity);
-            if (s.Emblem != null)
-                animation.AnimateTo(s.Emblem, "Scale", embScale);
-            if (s.Cta != null)
-                animation.AnimateTo(s.Cta, "Scale", ctaScale);
         }
         else
         {
@@ -2480,16 +2350,12 @@ public sealed class QuietHome : NUIApplication
                 s.FocusRing.Opacity = ring;
             if (s.Underglow != null)
                 s.Underglow.Opacity = glowOpacity;
-            if (s.Emblem != null)
-                s.Emblem.Scale = embScale;
-            if (s.Cta != null)
-                s.Cta.Scale = ctaScale;
         }
 
-        if (s.Label != null && !s.BigInput && s.Page != 2)
+        if (s.Label != null && s.Page != 2)
         {
             ApplyTypography(s.Label, f ? "Semibold" : "Medium");
-            s.Label.TextColor = f ? White : s.Circle ? GoogleSubTint : Fade(.74f);
+            s.Label.TextColor = f ? White : Fade(.62f);
             var labelPos = new Position(s.Label.PositionX, s.LabelY + (f ? 3 : 0), 0);
             if (animation != null)
                 animation.AnimateTo(s.Label, "Position", labelPos);
@@ -2990,7 +2856,7 @@ public sealed class QuietHome : NUIApplication
                 "\nkey=" + lastKey +
                 "\nfont_loaded=" + fontLoaded +
                 "\noutfit_loaded=" + outfitLoaded +
-                "\nstyle=m3-expressive-glass-3.2" +
+                "\nstyle=m3-expressive-editorial-3.3" +
                 "\nbuild_ms=" + buildMilliseconds +
                 "\nlibrary_page=" + libraryPage +
                 "\nlibrary_count=" + library.Count +

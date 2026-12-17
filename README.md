@@ -1,23 +1,24 @@
 # Better-Tizen
 
-A standalone native **.NET 8 / Tizen.NUI** Home launcher for Samsung Tizen 10 TVs (`org.bettertizen.home`, version **3.1.0 — Material 3 Expressive · Prism Stage**), adapted from [Quiet Tizen](https://github.com/jss8649/quiet-tizen).
+A standalone native **.NET 8 / Tizen.NUI** Home launcher for Samsung Tizen 10 TVs (`org.bettertizen.home`, version **3.2.0 — Google Material 3 Expressive Glass**), adapted from [Quiet Tizen](https://github.com/jss8649/quiet-tizen).
 
 It runs as a normal signed user application in [`quiet-native/tizen10/`](quiet-native/tizen10/) with its own package resources, Google Material 3 Expressive typography/icons/animations, and durable local preferences, leaving Samsung's system packages and Bixby Promotion untouched.
 
-![Quiet Home 3.1.0 Material 3 Expressive Prism Stage with Snoopy living backdrop, large 3D frosted-glass HDMI Input cards, Meteocons Lottie weather pill and pinned Favorites rail](docs/screenshots/m3-home-snoopy.png)
+![Quiet Home 3.2.0 Google Material 3 Expressive stacked frosted-glass HDMI bars, floating Favorites dock, Snoopy living backdrop and Meteocons Lottie weather pill](docs/screenshots/m3-home-snoopy.png)
 
-> *1920 × 1080 UI previews rendered from the 3.1.0 Material 3 Expressive layout using bundled Google Outfit fonts, Google Material Symbols Rounded icons and Meteocons artwork. Local Snoopy ambient posters and installed app logos are shown for illustration; public builds without `--media-dir` display the live 3D glTF 2.0 glass prism sculpture (`Tizen.NUI.Scene3D`).*
+> *1920 × 1080 UI previews rendered from the 3.2.0 Google Material 3 Expressive layout using bundled Google Outfit fonts, Google Material Symbols Rounded icons and Meteocons artwork. Local Snoopy ambient posters and installed app logos are shown for illustration; public builds without `--media-dir` display the live 3D glTF 2.0 glass prism sculpture (`Tizen.NUI.Scene3D`).*
 
-## Design (3.1.0 — Material 3 Expressive · Prism Stage)
+## Design (3.2.0 — Google Material 3 Expressive Glass)
 
-Built around Google's **Material 3 Expressive** language, replacing Samsung visual chrome with Google typography, rounded icons, spring physics and live 3D depth:
+Built around Google's **Material 3 Expressive** language (`#D3E3FD` / `#A8C7FA` tonal pills, layered optical frosted glass, rounded icons, rich GPU animations and live 3D depth):
 
 - **Home (`Hjem`)**:
-  - Full-screen `1920 × 1080` Snoopy living backdrop (OS-foreground-locked so background playback can never appear over TV/HDMI) paired with a live **Material 3 Dynamic Color** aurora that adapts to whichever HDMI source or favorite app you focus.
-  - **Large 3D frosted-glass Inputs stage (`Innganger`)**: Reserved exclusively for the TV's HDMI inputs (`Apple TV`, `PlayStation 5`, etc.) — never duplicated in the bottom rail. Each input sits in a tilted frosted-glass Material 3 card (`Orientation` perspective + `RenderEffect.CreateBackgroundBlurEffect`) with a Google M3 Expressive scalloped badge, live connection status, brand artwork and a pill CTA that turns bright white on focus.
-  - **Floating Material 3 top bar**: Frosted-glass navigation capsule (`Hjem / Apper / Innstillinger`) left, paired with a live **`LottieAnimationView` Meteocons** animated weather pill and expressive **Outfit** clock/date pill right.
-  - **Strict Favorites spring rail (`Favoritter`)**: Shows **only** apps you explicitly pinned via `Hold OK → Fest til favoritter` (zero HDMI duplicates, zero automatic usage backfill), ending in a circular `Alle apper` button. Unpinning an app (`Hold OK → Fjern fra favoritter`) removes it from the rail immediately; if no favorites are pinned yet, the rail stays clean with only `Alle apper` and a short hint.
-- **Apps (`Apper`) & Quick Settings (`Innstillinger`)**: Shared frosted-glass Material 3 top bar, 5 × 3 app grid with subtle `Favoritt` pills on pinned apps, and 4 × 2 frosted-glass Quick Settings tiles with Google Material Symbols Rounded icons and thick Material 3 sliders with pill handles.
+  - Full-screen `1920 × 1080` Snoopy living backdrop (OS-foreground-locked so background playback can never appear over TV/HDMI) paired with a **cross-fading, gently breathing Material You Dynamic Color aurora** that adapts smoothly to whichever HDMI input or favorite app you focus.
+  - **Stacked wide frosted-glass Inputs bars (`Innganger`)**: Sleek horizontal translucent glass bars (`900 × 160 px`, `44 px` stadium corners, `BackgroundBlurEffect` + multi-stop optical specular sheen + brand refraction gradient) stacked cleanly over each other for the TV's HDMI inputs (`Apple TV`, `PlayStation 5`, etc.) — never duplicated below. Includes Google tonal `HDMI` & animated pulsing `● Tilkoblet` chips, spring-popping frosted emblem tile and `#D3E3FD` `Bytt hit` stadium CTA pill.
+  - **Floating Google Material 3 top bar**: Ultra-glassy navigation capsule with **Google Material Symbols Rounded icons** inside every tab (`Hjem / Apper / Innstillinger`) and a **spring-sliding `#D3E3FD` active pill indicator**, paired with a live **`LottieAnimationView` Meteocons** animated weather pill and expressive **Outfit** clock/date pill right.
+  - **Floating frosted-glass Favorites dock (`Favoritter`)**: Translucent glass shelf cradling **only** apps you explicitly pinned via `Hold OK → Fest til favoritter` (zero HDMI duplicates, zero automatic usage backfill), ending in a circular Google tonal `Alle apper` button. Unpinning (`Hold OK → Fjern fra favoritter`) removes an app immediately.
+  - **Layered GPU animations (paused immediately on `OnPause`)**: Native `AlphaFunctionSpringData` overshoot springs on cards, emblems and CTAs, clipped **optical glass light-shimmer sweeps** on focus, `420 ms` cross-fading + breathing Material You aurora, pulsing `● Tilkoblet` status halos, sliding top-bar indicator, staggered page entrance cascade, spring pop-in options sheet, live Meteocons Lottie weather and rotating 3D glTF 2.0 glass prism.
+- **Apps (`Apper`) & Quick Settings (`Innstillinger`)**: Shared frosted-glass Material 3 top bar, ambient Google blue backdrop glow, 5 × 3 app grid with `#D3E3FD` `Favoritt` pills on pinned apps, and 4 × 2 translucent frosted-glass Quick Settings tiles with optical glass sheen, Material Symbols Rounded icons and thick `#A8C7FA` / `#D3E3FD` sliders.
 
 ### Ambient rotation, 3D fallback & Quick Settings
 
@@ -25,7 +26,7 @@ Built around Google's **Material 3 Expressive** language, replacing Samsung visu
 | --- | --- |
 | ![Material 3 Expressive Prism Stage with Snoopy Stargazing backdrop](docs/screenshots/m3-home-stargazing.png) | ![Material 3 Expressive Prism Stage with 3D glass prism backdrop](docs/screenshots/m3-home-prism.png) |
 
-![Quiet Home 3.0.0 Quick Settings with Google Material Symbols Rounded and M3 sliders](docs/screenshots/m3-settings.png)
+![Quiet Home 3.2.0 Quick Settings with layered frosted glass, Google Material Symbols Rounded and M3 tonal sliders](docs/screenshots/m3-settings.png)
 
 ## Bundled Google & open-source packages
 
@@ -71,7 +72,7 @@ python3 quiet-native/tizen10/build.py --dotnet /path/to/dotnet \
   --media-dir /private/path/ambient-media \
   --artwork-dir /private/path/publisher-artwork
 
-tizen install -s TV_IP:26101 -n org.bettertizen.home-3.1.0.tpk -- quiet-native/tizen10/.local/packages-out
+tizen install -s TV_IP:26101 -n org.bettertizen.home-3.2.0.tpk -- quiet-native/tizen10/.local/packages-out
 tizen run -s TV_IP:26101 -p org.bettertizen.home
 ```
 

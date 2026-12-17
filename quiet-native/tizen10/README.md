@@ -1,7 +1,7 @@
 # Quiet Home for Tizen 10
 
 The standalone .NET/NUI port installs as **`org.bettertizen.home`**, version
-**3.1.0** (Material 3 Expressive · Prism Stage). It keeps its resources and preferences inside its own application
+**3.2.0** (Google Material 3 Expressive Glass). It keeps its resources and preferences inside its own application
 directories. It does not replace Bixby Promotion or write Samsung's main-operation
 default-app assignment.
 
@@ -103,24 +103,24 @@ startup setup. It also needs a valid local diagnostic callback configuration
 
 ## Design
 
-Version **3.1.0 (Material 3 Expressive · Prism Stage)** combines Google's Material 3 Expressive design system with native Tizen 10 3D, frosted glass, Lottie animations and the living Snoopy backdrop:
+Version **3.2.0 (Google Material 3 Expressive Glass)** combines Google's Material 3 Expressive design system (`#D3E3FD` / `#A8C7FA` tonal surfaces, layered optical glass) with native Tizen 10 GPU animations, 3D glTF prism, Lottie weather and the living Snoopy backdrop:
 
-![Quiet Home 3.1.0 Material 3 Expressive Prism Stage preview](../../docs/screenshots/m3-home-snoopy.png)
+![Quiet Home 3.2.0 Google Material 3 Expressive Glass preview](../../docs/screenshots/m3-home-snoopy.png)
 
-| Snoopy Stargazing backdrop | Quick Settings (Material Symbols) |
+| Snoopy Stargazing backdrop | Quick Settings (Material Symbols & Glass) |
 | --- | --- |
-| ![Prism Stage Stargazing](../../docs/screenshots/m3-home-stargazing.png) | ![Material 3 Quick Settings](../../docs/screenshots/m3-settings.png) |
+| ![Google Material 3 Glass Stargazing](../../docs/screenshots/m3-home-stargazing.png) | ![Material 3 Glass Quick Settings](../../docs/screenshots/m3-settings.png) |
 
-> *1920 × 1080 UI previews rendered from the 3.1.0 Material 3 Expressive layout and bundled Google assets.*
+> *1920 × 1080 UI previews rendered from the 3.2.0 Google Material 3 Expressive layout and bundled Google assets.*
 
 - **Home (`Hjem`)**:
-  - Full-screen `1920 × 1080` Snoopy living backdrop (OS-foreground-locked via `CanPlayAmbient()`) with a dynamic Material 3 color aurora (`MaterialDynamicColor.cs`) that adapts to the focused HDMI input or favorite app. Without Snoopy media, `Scene3DPrism.cs` renders a full-scale rotating 3D glTF 2.0 glass prism (`models/m3-prism.glb`) in `Tizen.NUI.Scene3D`.
-  - Floating frosted-glass top bar (`RenderEffect.CreateBackgroundBlurEffect`) with Google **Outfit** typography, `Hjem / Apper / Innstillinger` capsule navigation, a live **`LottieAnimationView` Meteocons** animated weather pill (`lottie/weather-*.json`), and a clock/date pill.
-  - **Inputs stage (`Innganger`)**: Large 3D tilted frosted-glass Material 3 cards reserved exclusively for the TV's HDMI inputs (`Apple TV`, `PlayStation 5`, etc.) with scalloped badges, official **Material Symbols Rounded** icons (`icons/m3-*.svg`), live status indicators, brand artwork and pill CTAs — never duplicated below.
-  - **Strict Favorites spring rail (`Favoritter`)**: Shows only user-pinned apps (`PinnedAppKeys`, managed via `Hold OK → Fest til favoritter / Fjern fra favoritter`) with native `AlphaFunctionSpringData` overshoot physics, subtle 3D focus tilt, colored underglow, outer white focus ring and a trailing circular `Alle apper` button. Unpinning removes an app immediately without backfilling unpinned apps.
-- **Apps (`Apper`) & Settings (`Innstillinger`)**: Shared frosted-glass top bar, 5 × 3 app grid with subtle `Favoritt` pills on pinned apps, and 4 × 2 frosted-glass tiles using Material Symbols Rounded icons and thick Material 3 sliders with pill thumbs.
+  - Full-screen `1920 × 1080` Snoopy living backdrop (OS-foreground-locked via `CanPlayAmbient()`) with a **cross-fading, gently breathing Material You Dynamic Color aurora** (`MaterialDynamicColor.cs`). Without Snoopy media, `Scene3DPrism.cs` renders a full-scale rotating 3D glTF 2.0 glass prism (`models/m3-prism.glb`) in `Tizen.NUI.Scene3D`.
+  - Floating frosted-glass top bar (`RenderEffect.CreateBackgroundBlurEffect` + optical specular sheen) with **Google Material Symbols Rounded icons** in every tab, a **spring-sliding `#D3E3FD` active pill**, live **`LottieAnimationView` Meteocons** animated weather pill (`lottie/weather-*.json`), and clock/date pill.
+  - **Stacked wide frosted-glass Inputs bars (`Innganger`)**: Sleek horizontal translucent glass bars (`900 × 160 px`) stacked cleanly for HDMI inputs (`Apple TV`, `PlayStation 5`, etc.) with optical light-shimmer sweeps, Google tonal `HDMI` & pulsing `● Tilkoblet` chips, spring-popping frosted emblem tile and `#D3E3FD` `Bytt hit` CTA pill — never duplicated below.
+  - **Floating frosted-glass Favorites dock (`Favoritter`)**: Translucent glass tray holding strictly user-pinned apps (`PinnedAppKeys`, managed via `Hold OK → Fest til favoritter / Fjern fra favoritter`) with native `AlphaFunctionSpringData` spring focus, light-shimmer sweeps, colored underglow, `#D3E3FD` outer focus ring and a trailing circular `Alle apper` button.
+- **Apps (`Apper`) & Settings (`Innstillinger`)**: Shared frosted-glass top bar, staggered page entrance cascade, 5 × 3 app grid with `#D3E3FD` `Favoritt` pills on pinned apps, and 4 × 2 translucent frosted-glass tiles using Material Symbols Rounded icons and thick `#A8C7FA` / `#D3E3FD` sliders.
 
-Ambient clips start on a random clip, loop three times and rotate in a shuffled order. Both `NativeAmbient`, `LottieAnimationView` and `Scene3DPrism` pause automatically whenever Quiet Home loses foreground or focus.
+Ambient clips start on a random clip, loop three times and rotate in a shuffled order. `NativeAmbient`, `LottieAnimationView`, `Scene3DPrism`, aurora breathing and connection pulses all pause immediately whenever Quiet Home loses foreground or focus.
 
 ## Rendering and navigation
 
@@ -164,7 +164,7 @@ After reviewing the package and preparing your own Developer Mode connection,
 standard SDK deployment is:
 
 ```sh
-tizen install -s TV_IP:26101 -n org.bettertizen.home-3.1.0.tpk -- quiet-native/tizen10/.local/packages-out
+tizen install -s TV_IP:26101 -n org.bettertizen.home-3.2.0.tpk -- quiet-native/tizen10/.local/packages-out
 tizen run -s TV_IP:26101 -p org.bettertizen.home
 ```
 

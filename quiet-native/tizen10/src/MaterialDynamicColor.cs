@@ -14,6 +14,9 @@ internal sealed class MaterialPalette
     public Color OnPrimaryContainer { get; init; }
     public Color HeroSurface { get; init; }
     public Color HeroBorder { get; init; }
+    public Color GlassSurface { get; init; }
+    public Color GlassSurfaceFocused { get; init; }
+    public Color GlassRefract { get; init; }
     public Color AuraStrong { get; init; }
     public Color AuraSoft { get; init; }
     public Color FocusGlow { get; init; }
@@ -42,6 +45,9 @@ internal static class MaterialExpressive
         var onPrimaryContainer = HslToColor(h, Math.Min(0.95f, sat * 0.85f), 0.90f, 1f);
         var heroSurface = HslToColor(h, Math.Min(0.65f, sat * 0.62f), 0.12f, 0.78f);
         var heroBorder = HslToColor(h, Math.Min(0.95f, sat * 0.90f), 0.80f, 0.34f);
+        var glassSurface = HslToColor(h, Math.Min(0.58f, sat * 0.56f), 0.14f, 0.45f);
+        var glassSurfaceFocused = HslToColor(h, Math.Min(0.68f, sat * 0.66f), 0.19f, 0.64f);
+        var glassRefract = HslToColor(h, Math.Min(0.95f, sat * 0.90f), 0.62f, 0.28f);
         var auraStrong = HslToColor(h, Math.Min(0.95f, sat * 0.90f), 0.46f, 0.36f);
         var auraSoft = HslToColor(h, Math.Min(0.85f, sat * 0.82f), 0.40f, 0.10f);
         var focusGlow = HslToColor(h, Math.Min(0.95f, sat * 0.95f), 0.56f, 0.52f);
@@ -55,6 +61,9 @@ internal static class MaterialExpressive
             OnPrimaryContainer = onPrimaryContainer,
             HeroSurface = heroSurface,
             HeroBorder = heroBorder,
+            GlassSurface = glassSurface,
+            GlassSurfaceFocused = glassSurfaceFocused,
+            GlassRefract = glassRefract,
             AuraStrong = auraStrong,
             AuraSoft = auraSoft,
             FocusGlow = focusGlow

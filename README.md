@@ -21,9 +21,9 @@ Built around Google's **2026 Material 3 Expressive** editorial language — razo
 
 ### Ambient rotation, 3D fallback & Quick Settings
 
-| Snoopy Stargazing living backdrop | Public build without Snoopy (3D Prism + Dynamic Color) |
+| Snoopy Stargazing (PS5 focused morph) | Public build without Snoopy (3D Prism + Dynamic Color) |
 | --- | --- |
-| ![Material 3 Expressive Prism Stage with Snoopy Stargazing backdrop](docs/screenshots/m3-home-stargazing.png) | ![Material 3 Expressive Prism Stage with 3D glass prism backdrop](docs/screenshots/m3-home-prism.png) |
+| ![Material 3 Expressive Editorial with Snoopy Stargazing backdrop and PlayStation 5 focused](docs/screenshots/m3-home-stargazing.png) | ![Material 3 Expressive Editorial with 3D glass prism backdrop](docs/screenshots/m3-home-prism.png) |
 
 ![Quiet Home 3.3.0 Quick Settings with dark smoked frosted glass, Google Material Symbols Rounded and M3 sliders](docs/screenshots/m3-settings.png)
 
@@ -39,7 +39,7 @@ Built around Google's **2026 Material 3 Expressive** editorial language — razo
 
 - **Fast Home re-entry (`NativeHomeWatcher`)**: Subscribes directly to `vconf_notify_key_changed("memory/appfw/current_fullscreen_appid")` with a `100 ms` paused fallback (`750 ms` while visible). Active app → Samsung Home transitions confirm 3 spaced samples over `220 ms` (`450 ms` on cold/uncertain transitions), always gated by a fresh loopback `PowerState == "on"` check (`http://127.0.0.1:8001/api/v2/`) so transient system blips and standby states never interrupt playback or wake the TV.
 - **Foreground-locked ambient video**: Local Snoopy clips are strictly gated on `OnResume`, window focus/visibility, the Home page (`page == 0`), and live OS `current_fullscreen_appid == org.bettertizen.home`. Leaving Home (including cold boot into TV/HDMI or HDMI-CEC switches) immediately stops and disposes `VideoView` so background playback can never appear over TV or apps.
-- **Cached pages & smooth motion**: Pages (`Hjem`, `Apper`, `Innstillinger`) are built once, prebuilt while visibly idle, and switched cleanly by visibility instead of tearing down views. Installed-app discovery runs off the UI thread (`RefreshAsync()`), focus restyles only outgoing/incoming tiles (`170 ms` EaseOutSine, `50 ms` key repeat guard), and state writes are coalesced.
+- **Cached pages & smooth motion**: Pages (`Hjem`, `Apper`, `Innstillinger`) are built once, prebuilt while visibly idle, and switched cleanly by visibility instead of tearing down views. Installed-app discovery runs off the UI thread (`RefreshAsync()`), focus morphs and restyles with native `360 ms` `AlphaFunctionSpringData` springs (`50 ms` key repeat guard), and state writes are coalesced.
 - **Rotating ambient clips**: Local Snoopy clips start on a random clip, loop three times and rotate in a shuffled order that never repeats the clip just played.
 - **Durable local preferences**: Saved atomically (`Flush(true)` + rename) with corrupt-file quarantine so power cuts never wipe favorites or history. Weather uses Open-Meteo for **Oslo** (configurable in [`quiet-native/src/NativeData.cs`](quiet-native/src/NativeData.cs)).
 
@@ -92,7 +92,7 @@ python3 quiet-native/tizen10/tests/run_startup_tests.py --dotnet /path/to/dotnet
 <details>
 <summary>Earlier 1.0.2 light design &amp; Tizen 9 captures</summary>
 
-These captures show the earlier **1.0.2** light layout on Tizen 10 (14 November 2026) and the previous Tizen 9 library/settings screens (8 November 2026). Version 2.1.0 replaces them with the dark Bento Kino layout.
+These captures show the earlier **1.0.2** light layout on Tizen 10 (14 November 2026) and the previous Tizen 9 library/settings screens (8 November 2026), before the dark **3.3.0** Material 3 Expressive Editorial redesign shown above.
 
 ![Earlier 1.0.2 light Home capture](docs/screenshots/home.png)
 ![Earlier Apps grid capture](docs/screenshots/apps.png)

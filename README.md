@@ -87,19 +87,6 @@ dotnet run --project quiet-native/tizen10/tests/DataTests.csproj -c Release
 python3 quiet-native/tizen10/tests/run_startup_tests.py --dotnet /path/to/dotnet
 ```
 
-## Historical screenshots
-
-<details>
-<summary>Earlier 1.0.2 light design &amp; Tizen 9 captures</summary>
-
-These captures show the earlier **1.0.2** light layout on Tizen 10 (14 November 2026) and the previous Tizen 9 library/settings screens (8 November 2026), before the dark **3.3.0** Material 3 Expressive Editorial redesign shown above.
-
-![Earlier 1.0.2 light Home capture](docs/screenshots/home.png)
-![Earlier Apps grid capture](docs/screenshots/apps.png)
-![Earlier Quick Settings capture](docs/screenshots/settings.png)
-
-</details>
-
 ## Private files & legacy code
 
 - Snoopy videos/posters, publisher bitmaps, certificates, passwords, private diagnostics configs and local device snapshots are excluded from the public repository. Missing optional artwork falls back cleanly to crisp app labels.
@@ -107,4 +94,4 @@ These captures show the earlier **1.0.2** light layout on Tizen 10 (14 November 
 
 ## Credits & licenses
 
-Built on [Quiet Tizen](https://github.com/jss8649/quiet-tizen) (`research/quiet-tizen` submodule). Upstream code, `Quiet Inter` fonts and third-party notices retain their original licenses; see [UPSTREAM-NOTICE.md](UPSTREAM-NOTICE.md). Product names and logos belong to their respective owners.
+Built on [Quiet Tizen](https://github.com/jss8649/quiet-tizen) (`research/quiet-tizen` submodule). Upstream code, `Quiet Inter` fonts and third-party notices retain their original licenses; see [UPSTREAM-NOTICE.md](UPSTREAM-NOTICE.md). Product names and logos belong to their respective owners
